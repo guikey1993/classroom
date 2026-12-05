@@ -181,3 +181,4 @@ label.wait::after{content:"";display:inline-block;width:.9em;height:.9em;margin-
 :root[data-theme=dark] .testcard.on{background:#4a3f1c}
 .warnbox{background:var(--yellow);color:#221c15;border:2px solid #221c15;border-radius:12px;padding:8px 12px;font-weight:600}
 ol.steps,ul.steps{padding-left:22px;margin:6px 0 12px}ol.steps li,ul.steps li{margin:4px 0}
+tr.grp td{background:var(--soft);font-family:Mitr,sans-serif;font-weight:500;padding-top:8px;padding-bottom:8px}

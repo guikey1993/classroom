@@ -47,6 +47,58 @@ function classStudents(cid) {
   return S.D.students.filter(s => s.class_id === cid && truthy(s.active === '' ? true : s.active))
     .sort((a, b) => (num(a.no) - num(b.no)) || String(a.id).localeCompare(String(b.id)));
 }
+/* ---------- วิชาแยกตามระดับชั้น ----------
+ * รหัสวิชาไทย: ตัวเลขหลักแรก 1 = ประถม, 2 = ม.ต้น, 3 = ม.ปลาย ส่วนหลักที่สอง = ปีที่ (ท21102 → ม.1, ท31102 → ม.4)
+ * ชื่อห้อง: "ม.1 สวนดอก", "ม.1/2", "ป.3" */
+function subLevel(x) {
+  const m = /^\D*(\d)(\d)/.exec(String(x && x.code || '')); if (!m) return '';
+  const a = +m[1], b = +m[2];
+  if (a === 1 && b >= 1 && b <= 6) return 'p' + b;
+  if (a === 2 && b >= 1 && b <= 3) return 'm' + b;
+  if (a === 3 && b >= 1 && b <= 3) return 'm' + (b + 3);
+  return '';
+}
+function classLevel(cid) {
+  const n = String(nameOf('classes', cid) || ''), m = /(ม|ป)\.?\s*(\d)/.exec(n);
+  return m ? (m[1] === 'ม' ? 'm' : 'p') + m[2] : '';
+}
+const lvLabel = l => l ? (l[0] === 'm' ? 'ม.' : 'ป.') + l.slice(1) : 'ไม่ระบุชั้น';
+const subLabel = x => x ? x.name + (x.code ? ` (${x.code})` : '') : '-';
+/* วิชาของห้องนี้ = ระดับชั้นตรงกัน หรือมีครูสอนวิชานั้นในห้องนี้ */
+function subjectsFor(cid, list) {
+  list = list || S.D.subjects;
+  const lv = classLevel(cid), taught = new Set((S.D.teaching || []).filter(t => t.class_id === cid).map(t => t.subject_id));
+  const main = list.filter(x => taught.has(x.id) || (lv && subLevel(x) === lv));
+  return { main, rest: list.filter(x => !main.includes(x)) };
+}
+function subOpts(list, sel, empty, cid) {
+  const o = x => `<option value="${esc(x.id)}" ${String(x.id) === String(sel) ? 'selected' : ''}>${esc(subLabel(x))}</option>`;
+  const grp = (label, xs) => xs.length ? `<optgroup label="${esc(label)}">${xs.map(o).join('')}</optgroup>` : '';
+  let html = empty ? `<option value="">${esc(empty)}</option>` : '';
+  if (cid) {
+    const f = subjectsFor(cid, list);
+    if (f.main.length && f.rest.length) return html + grp('วิชาของ ' + nameOf('classes', cid), f.main) + grp('วิชาชั้นอื่น', f.rest);
+    return html + list.map(o).join('');
+  }
+  const lvs = [...new Set(list.map(subLevel))];
+  if (lvs.length < 2) return html + list.map(o).join('');
+  const order = l => l ? (l[0] === 'p' ? 0 : 10) + +l.slice(1) : 99;
+  return html + lvs.sort((a, b) => order(a) - order(b)).map(l => grp(lvLabel(l), list.filter(x => subLevel(x) === l))).join('');
+}
+/* ย้ายห้องแล้ว ให้วิชาตามไปด้วย: ชื่อเดียวกันในชั้นใหม่ หรือวิชาแรกของชั้นนั้น */
+function subGroups(list) {
+  const lvs = [...new Set(list.map(subLevel))];
+  if (lvs.length < 2) return [{ label: '', items: list }];
+  const order = l => l ? (l[0] === 'p' ? 0 : 10) + +l.slice(1) : 99;
+  return lvs.sort((a, b) => order(a) - order(b)).map(l => ({ label: lvLabel(l), items: list.filter(x => subLevel(x) === l) }));
+}
+function followSubject(st) {
+  if (!st.subject_id) return;
+  const f = subjectsFor(st.class_id);
+  if (!f.main.length || f.main.some(x => x.id === st.subject_id)) return;
+  const cur = byId('subjects', st.subject_id), same = cur && f.main.find(x => x.name === cur.name);
+  st.subject_id = (same || f.main[0]).id;
+}
 function opts(list, sel, empty) { return (empty ? `<option value="">${esc(empty)}</option>` : '') + list.map(x => `<option value="${esc(x.id)}" ${String(x.id) === String(sel) ? 'selected' : ''}>${esc(x.name)}</option>`).join(''); }
 function safeUrl(u) { u = String(u || ''); return /^https:\/\//i.test(u) || /^data:image\//i.test(u) ? u : ''; }
 function fileThumb(f) {
@@ -272,19 +324,20 @@ function myPairs() {
 }
 function initStates() {
   const D = S.D, p0 = !isAdmin() ? myPairs()[0] : null;
-  const c0 = p0 ? p0.class_id : (D.classes.find(c => !truthy(c.archived)) || {}).id || '', s0 = p0 ? p0.subject_id : (D.subjects[0] || {}).id || '';
+  const c0 = p0 ? p0.class_id : (D.classes.find(c => !truthy(c.archived)) || {}).id || '';
+  const s0 = p0 ? p0.subject_id : ((c0 && subjectsFor(c0).main[0]) || D.subjects[0] || {}).id || '';
   S.att = { class_id: c0, subject_id: s0, date: today(), periods: 1 };
   S.hist = { class_id: c0, subject_id: s0 }; S.stat = { class_id: c0, subject_id: isAdmin() ? '' : s0 }; S.ppl = { class_id: c0 };
 }
 /* ตัวเลือกห้อง+วิชา: ครูเลือกทีเดียวจากที่สอน แอดมินเลือกห้องกับวิชาแยกกัน */
 function pairPicker(st, allSubj) {
-  if (isAdmin()) return `<div><label class="f" for="pkC">ห้อง</label><select id="pkC">${opts(activeClasses(), st.class_id)}</select></div><div><label class="f" for="pkS">วิชา</label><select id="pkS">${opts(S.D.subjects, st.subject_id, allSubj ? 'ทุกวิชา' : '')}</select></div>`;
+  if (isAdmin()) return `<div><label class="f" for="pkC">ห้อง</label><select id="pkC">${opts(activeClasses(), st.class_id)}</select></div><div><label class="f" for="pkS">วิชา</label><select id="pkS">${subOpts(S.D.subjects, st.subject_id, allSubj ? 'ทุกวิชา' : '', st.class_id)}</select></div>`;
   const ps = myPairs(), cur = st.class_id + '|' + st.subject_id;
   const extra = allSubj ? [...new Set(ps.map(x => x.class_id))].filter(c => ps.filter(x => x.class_id === c).length > 1).map(c => ({ v: c + '|', l: 'ทุกวิชาที่สอน · ' + nameOf('classes', c) })) : [];
   return `<div style="flex-basis:100%"><label class="f" for="pkP">วิชาและห้องที่สอน</label><select id="pkP">${ps.map(x => ({ v: x.class_id + '|' + x.subject_id, l: x.label })).concat(extra).map(o => `<option value="${esc(o.v)}" ${o.v === cur ? 'selected' : ''}>${esc(o.l)}</option>`).join('')}</select></div>`;
 }
 function bindPair(st, redraw) {
-  if ($('#pkC')) $('#pkC').onchange = e => { st.class_id = e.target.value; redraw(); };
+  if ($('#pkC')) $('#pkC').onchange = e => { st.class_id = e.target.value; followSubject(st); redraw(); };
   if ($('#pkS')) $('#pkS').onchange = e => { st.subject_id = e.target.value; redraw(); };
   if ($('#pkP')) $('#pkP').onchange = e => { const [c, sj] = e.target.value.split('|'); st.class_id = c; st.subject_id = sj; redraw(); };
 }
@@ -481,7 +534,7 @@ function vWork() {
   list = w.tab === 'draft' ? drafts : list.filter(a => a.status === 'published');
   list.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   main.innerHTML = `<div class="bar"><div class="seg" id="wTab"><button data-t="active" aria-pressed="${w.tab === 'active'}">มอบแล้ว</button><button data-t="draft" aria-pressed="${w.tab === 'draft'}">ฉบับร่าง (${drafts.length})</button></div>
-    <span class="tbl-actions"><select id="wSub" style="width:auto">${opts(D.subjects, w.subject, 'ทุกวิชา')}</select><button class="btn pri" id="wNew">+ สร้างงาน</button></span></div>
+    <span class="tbl-actions"><select id="wSub" style="width:auto;max-width:60vw">${subOpts(D.subjects, w.subject, 'ทุกวิชา')}</select><button class="btn pri" id="wNew">+ สร้างงาน</button></span></div>
   ${list.length ? list.map(a => {
     const tg = D.targets.filter(t => t.assignment_id === a.id);
     const tot = tg.reduce((s, t) => { const x = targetStats(a, t); s.total += x.total; s.sent += x.sent; s.wait += x.wait; return s; }, { total: 0, sent: 0, wait: 0 });
@@ -511,7 +564,7 @@ function editAssignment(a) {
   main.onclick = null;
   main.innerHTML = `<div class="bar"><h2>${isNew ? 'สร้างงานใหม่' : 'แก้ไขงาน'}</h2><button class="btn" id="eBack">กลับ</button></div>
   <form class="card" id="eF">
-    <div class="row"><div><label class="f" for="eS">วิชา *</label><select id="eS">${opts(D.subjects, a.subject_id)}</select></div></div>
+    <div class="row"><div><label class="f" for="eS">วิชา *</label><select id="eS">${subOpts(D.subjects, a.subject_id)}</select></div></div>
     <label class="f" for="eT" style="margin-top:10px">ชื่องาน *</label><input id="eT" value="${esc(a.title)}" placeholder="เช่น ใบงานที่ 1 เรื่องเศษส่วน" required maxlength="150">
     <label class="f" for="eD" style="margin-top:10px">รายละเอียด / คำสั่งงาน</label><textarea id="eD">${esc(a.description)}</textarea>
     <label class="f" for="eL" style="margin-top:10px">ลิงก์ (บรรทัดละ 1 ลิงก์)</label><textarea id="eL" style="min-height:60px" placeholder="https://">${esc((a.links || []).join('\n'))}</textarea>
@@ -695,7 +748,7 @@ function vPpl() {
      ${D.classes.length ? `<table><tbody>${D.classes.map(c => `<tr><td><b>${esc(c.name)}</b> <span class="muted small">${esc(c.term)}${truthy(c.archived) ? ' · ปิดแล้ว' : ''}</span></td><td class="right muted small">${classStudents(c.id).length} คน</td><td class="right"><button class="btn sm" data-ec="${esc(c.id)}">แก้ไข</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted">ยังไม่มีห้อง เช่น ม.1/1</p>'}</div>`
      : `<div class="card"><div class="bar"><h2>ห้องที่ฉันสอน</h2><button class="btn sm acc" id="myT">แก้ไข</button></div><div class="chips">${myPairs().map(x => `<span class="chip out yellow">${esc(x.label)}</span>`).join('') || '<span class="muted">ยังไม่ได้ตั้ง</span>'}</div><p class="muted small">เห็นและจัดการได้เฉพาะห้องและวิชาในรายการนี้</p></div>`}
    <div class="card"><div class="bar"><h2>วิชา</h2><button class="btn sm pri" id="sAdd">+ เพิ่มวิชา</button></div>
-     ${D.subjects.length ? `<table><tbody>${D.subjects.map(s => `<tr><td><b>${esc(s.name)}</b> <span class="muted small">${esc(s.code)}</span></td><td class="right"><button class="btn sm" data-es="${esc(s.id)}">แก้ไข</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted">ยังไม่มีวิชา เช่น คณิตศาสตร์ ค21101</p>'}</div></div>
+     ${D.subjects.length ? `<table><tbody>${subGroups(D.subjects).map(g => (g.label ? `<tr class="grp"><td colspan="2">${esc(g.label)} <span class="muted small">${g.items.length} วิชา</span></td></tr>` : '') + g.items.map(s => `<tr><td><b>${esc(s.name)}</b> <span class="muted small">${esc(s.code)}</span></td><td class="right"><button class="btn sm" data-es="${esc(s.id)}">แก้ไข</button></td></tr>`).join('')).join('')}</tbody></table>` : '<p class="muted">ยังไม่มีวิชา เช่น คณิตศาสตร์ ค21101</p>'}</div></div>
   <div class="card"><div class="bar"><h2>รายชื่อนักเรียน</h2><span class="tbl-actions"><select id="pC" style="width:auto">${opts(activeClasses(), p.class_id)}</select>
     <button class="btn sm" id="stLink">ลิงก์ไลน์กลุ่ม</button><button class="btn sm" id="stAdd">+ เพิ่มคน</button><button class="btn sm acc" id="stImp">นำเข้าจาก Excel</button></span></div>
     ${st.length ? `<table class="stack"><thead><tr><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th><th>ชื่อเล่น</th><th>LINE</th><th></th></tr></thead><tbody>
@@ -872,11 +925,11 @@ function teachingEditor(tid) {
   const cls = S.D.all_classes.filter(c => !truthy(c.archived)), subs = S.D.all_subjects;
   const nm = (l, id) => (l.find(x => x.id === id) || {}).name || '-';
   const draw = () => {
-    $('#tPairs').innerHTML = pairs.length ? pairs.map((x, i) => `<span class="chip out yellow" style="font-size:14px">${esc(nm(subs, x.subject_id))} · ${esc(nm(cls, x.class_id))} <button type="button" class="btn sm" data-rm="${i}" aria-label="เอาออก" style="min-height:26px;padding:0 8px;box-shadow:none">×</button></span>`).join('') : '<span class="muted">ยังไม่มี เพิ่มด้านล่าง</span>';
+    $('#tPairs').innerHTML = pairs.length ? pairs.map((x, i) => `<span class="chip out yellow" style="font-size:14px">${esc(subLabel(subs.find(s => s.id === x.subject_id)))} · ${esc(nm(cls, x.class_id))} <button type="button" class="btn sm" data-rm="${i}" aria-label="เอาออก" style="min-height:26px;padding:0 8px;box-shadow:none">×</button></span>`).join('') : '<span class="muted">ยังไม่มี เพิ่มด้านล่าง</span>';
   };
   modal(`<h2>${esc(who)}</h2><p class="muted small">เพิ่มเป็นคู่ วิชา + ห้อง เช่น คณิตศาสตร์ ม.1/1 ถ้าสอนหลายวิชาในห้องเดียวกัน ให้เพิ่มทีละวิชา</p>
   <div class="chips" id="tPairs" style="margin:10px 0 14px"></div>
-  <div class="row"><div><label class="f" for="tpS">วิชา</label><select id="tpS">${opts(subs, '')}</select></div></div>
+  <div class="row"><div><label class="f" for="tpS">วิชา</label><select id="tpS">${subOpts(subs, '')}</select></div></div>
   <label class="f" style="margin-top:10px">ห้อง (เลือกได้หลายห้อง)</label><div class="chips" id="tpC">${cls.map(c => `<label class="chip out" style="cursor:pointer;font-size:14px;padding:6px 12px"><input type="checkbox" value="${esc(c.id)}" style="width:18px;height:18px"> ${esc(c.name)}</label>`).join('')}</div>
   <button type="button" class="btn" id="tpAdd" style="margin-top:12px;width:100%">+ เพิ่มลงรายการ</button>
   ${subs.length ? '' : '<p class="muted small">ยังไม่มีวิชาในระบบ ให้แอดมินหรือครูเพิ่มวิชาในหน้า "ห้องและนักเรียน" ก่อน</p>'}
