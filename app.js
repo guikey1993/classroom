@@ -895,6 +895,29 @@ function trendSvg(days) {
     <line x1="0" x2="${W}" y1="100.5" y2="100.5" stroke="currentColor" stroke-width="2"/></svg>
     <div class="bar small muted"><span>${esc(thDate(d[0].date))}</span><span>เส้นประ = 80%</span><span>${esc(thDate(d[n - 1].date))}</span></div>`;
 }
+/* กราฟแท่งเทียบทุกห้อง: กรอบ = นักเรียนทั้งหมด, ข้างใน = มาเรียน (ฟ้า) / ส่งงาน (ส้ม) */
+function cmpChart(rows) {
+  const top = Math.max(10, ...rows.map(r => r.n)), step = top > 40 ? 20 : 10, max = Math.ceil(top / step) * step;
+  const H = 220, T0 = 30, P = 6, bw = 62, ib = (bw - 3 * P) / 2, gap = P * 2, L = 30, W = L + rows.length * (bw + gap), y = v => T0 + H - (v / max * H);
+  const ink = 'fill:#221c15';
+  let s = `<svg class="cmpchart" viewBox="0 0 ${W} ${T0 + H + 44}" style="min-width:${rows.length > 5 ? rows.length * 70 + 30 : 0}px;max-width:${Math.round(W * 1.35)}px;margin:0 auto" role="img" aria-label="เทียบการมาเรียนและส่งงานทุกห้อง">`;
+  for (let v = 0; v <= max; v += step) s += `<line x1="${L - 2}" x2="${W}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--soft)" stroke-width="1"/><text x="${L - 6}" y="${y(v) + 4}" font-size="10" text-anchor="end" style="fill:var(--mute)">${v}</text>`;
+  rows.forEach((r, i) => {
+    const x = L + gap / 2 + i * (bw + gap), nm = String(r.c.name), sp = nm.indexOf(' ');
+    s += `<rect x="${x}" y="${y(r.n)}" width="${bw}" height="${y(0) - y(r.n)}" rx="9" style="fill:var(--soft)" stroke="currentColor" stroke-width="2.5"><title>${esc(nm)} นักเรียน ${r.n} คน</title></rect>`;
+    s += `<text x="${x + bw / 2}" y="${y(r.n) - 7}" font-size="12" font-weight="700" text-anchor="middle" fill="currentColor">${r.n} คน</text>`;
+    [[r.a, r.ap, '#8fc4ff', 'มาเรียน'], [r.w, r.wp, '#ffb169', 'ส่งงาน']].forEach(([v, p, c, lb], k) => {
+      const bx = x + P + k * (ib + P);
+      if (v == null) { s += `<text x="${bx + ib / 2}" y="${y(0) - 6}" font-size="11" text-anchor="middle" style="fill:var(--mute)">-</text>`; return; }
+      const h = Math.max(2, y(0) - y(v)), inside = h >= 30;
+      s += `<rect x="${bx}" y="${y(0) - h}" width="${ib}" height="${h}" rx="5" fill="${c}" stroke="currentColor" stroke-width="2"><title>${lb} ${v} คน (${p}%)</title></rect>`;
+      const ty = inside ? y(v) + 15 : y(0) - h - 18;
+      s += `<text x="${bx + ib / 2}" y="${ty}" font-size="12" font-weight="700" text-anchor="middle" style="${inside ? ink : 'fill:currentColor'}">${v}</text><text x="${bx + ib / 2}" y="${ty + 12}" font-size="9" text-anchor="middle" style="${inside ? ink : 'fill:currentColor'}">${p}%</text>`;
+    });
+    s += `<text x="${x + bw / 2}" y="${T0 + H + 16}" font-size="11" font-weight="600" text-anchor="middle" fill="currentColor">${esc(sp > 0 ? nm.slice(0, sp) : nm)}</text>` + (sp > 0 ? `<text x="${x + bw / 2}" y="${T0 + H + 30}" font-size="9.5" text-anchor="middle" style="fill:var(--mute)">${esc(nm.slice(sp + 1).slice(0, 14))}</text>` : '');
+  });
+  return s + `<line x1="${L - 2}" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="currentColor" stroke-width="2.5"/></svg>`;
+}
 function vDash() {
   if (needSetup()) return;
   const st = S.dash, cid = st.class_id, sid = st.subject_id;
@@ -906,10 +929,12 @@ function vDash() {
     <div class="legend">${KEYS.map(k => `<span><i class="dot c-${k}"></i>${ST[k]} ${A.mix[k]} <span class="muted">(${pctOf(A.mix[k], A.tot)}%)</span></span>`).join('')}</div>` : '';
   let compare = '';
   if (wide()) {
-    const rows = activeClasses().map(c => ({ c, a: attSummary(c.id, ''), w: workSummary(c.id, '') }));
+    const rows = activeClasses().map(c => { const n = classStudents(c.id).length, a = attSummary(c.id, ''), w = workSummary(c.id, '');
+      return { c, n, a: a.pct == null ? null : Math.round(a.pct * n / 100), ap: a.pct, w: w.pct == null ? null : Math.round(w.pct * n / 100), wp: w.pct }; });
     compare = `<div class="card"><h2>เทียบทุกห้อง <span class="muted small">ทุกวิชา</span></h2>
-      ${rows.map(r => `<div class="cmp"><b>${esc(r.c.name)}</b>${hbar('มาเรียน', r.a.pct, r.a.pct == null ? '-' : r.a.pct + '%')}${hbar('ส่งงาน', r.w.pct, r.w.pct == null ? '-' : r.w.pct + '%')}</div>`).join('') || '<p class="muted">ยังไม่มีห้อง</p>'}
-      <p class="muted small">มาเรียน = (มา + สาย) ÷ คาบที่เช็ค · ส่งงาน = นับเฉพาะงานที่ถึงกำหนดแล้ว ไม่นับคนที่ครูให้ไม่ต้องส่ง</p></div>`;
+      ${rows.length ? `<div class="cmpwrap">${cmpChart(rows)}</div>
+      <div class="lg"><span><i style="background:var(--soft)"></i>นักเรียนทั้งหมด</span><span><i style="background:#8fc4ff"></i>มาเรียน</span><span><i style="background:#ffb169"></i>ส่งงาน</span></div>` : '<p class="muted">ยังไม่มีห้อง</p>'}
+      <p class="muted small">มาเรียน = จำนวนนักเรียนที่มาเฉลี่ยต่อคาบ (มา + สาย) · ส่งงาน = จำนวนที่ส่งเฉลี่ยต่องาน นับเฉพาะงานที่ถึงกำหนดแล้ว ไม่นับคนที่ครูให้ไม่ต้องส่ง</p></div>`;
   }
   main.innerHTML = `<div class="card"><div class="row">${pairPicker(st, true)}</div></div>
   <div class="stats4">

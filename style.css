@@ -212,3 +212,5 @@ tr.grp td{background:var(--soft);font-family:Mitr,sans-serif;font-weight:500;pad
 .wl{display:grid;grid-template-columns:40px minmax(0,1fr);gap:10px;align-items:center;padding:10px 0;border-top:2px dashed var(--soft)}
 .wl-no{width:36px;height:36px;border:2px solid var(--line);border-radius:50%;display:grid;place-items:center;font-weight:700;background:var(--paper)}
 .wl-c{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.wl-c .cell{font-size:13px}
+.cmpwrap{overflow-x:auto;margin:4px -4px 0;padding:0 4px}.cmpchart{width:100%;display:block;color:var(--line)}
+.lg{display:flex;gap:14px;flex-wrap:wrap;font-size:14px;margin:6px 0}.lg i{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-radius:4px;vertical-align:-2px;margin-right:4px}
