@@ -23,7 +23,8 @@ const ICON = {
   more: '<svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="18" cy="12" r="1.5"/></svg>',
   ppl: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.6"/><path d="M17 14.5c2.4 0 4 1.5 4.6 4"/></svg>',
   mem: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="11" r="2.2"/><path d="M5.8 16c.6-1.6 1.7-2.4 3.2-2.4s2.6.8 3.2 2.4M15 10h3M15 14h3"/></svg>',
-  stat: '<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>'
+  stat: '<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+  dash: '<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></svg>'
 };
 const S = { me: null, line: null, D: null, view: '', att: {}, hist: {}, work: { tab: 'active', subject: '' }, grade: {}, stat: {}, ppl: {}, stu: { view: 'work' } };
 
@@ -196,7 +197,7 @@ async function run(btn, fn, opt) {
     }
   }
 }
-async function reload() { S.D = await api('bootstrap'); }
+async function reload() { S.D = await api('bootstrap', isAdmin() && S.mine && !S.viewing ? { mine: true } : {}); }
 
 /* ---------- สถานะระบบจากหลังบ้าน: โหมดทดสอบ + รอบการรีเซ็ต ---------- */
 function applyMeta(m, action) {
@@ -262,6 +263,7 @@ async function boot() {
     try { r = await api('me'); }
     catch (e) { if (S.viewAs) { setViewAs(null); toast('เปิดมุมมองนั้นไม่ได้ กลับเป็นแอดมินแล้ว'); r = await api('me'); } else throw e; }
     S.me = r.member; S.line = r.line; S.meta = r; S.viewing = r.viewing || null;
+    S.mine = false; try { S.mine = !!(S.me && localStorage.getItem('mine-' + S.me.id)); } catch (e) {}
     drawViewBar();
     renderWho();
     if (!S.me) return viewRegister();
@@ -352,8 +354,8 @@ function viewPending() {
 }
 
 /* ================= ฝั่งครู ================= */
-const TABS = [['att', 'เช็คชื่อ'], ['hist', 'ประวัติเข้าเรียน'], ['work', 'งาน'], ['stat', 'สถานะงาน'], ['ppl', 'ห้องและนักเรียน'], ['mem', 'สมาชิก']];
-const MORE = { stat: 1, ppl: 1, mem: 1 };
+const TABS = [['att', 'เช็คชื่อ'], ['hist', 'ประวัติเข้าเรียน'], ['work', 'งาน'], ['stat', 'สถานะงาน'], ['dash', 'สรุป'], ['ppl', 'ห้องและนักเรียน'], ['mem', 'สมาชิก']];
+const MORE = { stat: 1, dash: 1, ppl: 1, mem: 1 };
 function teacherApp() {
   const nav = $('#tabs'); nav.hidden = false;
   const pend = S.D.members.filter(m => m.role === 'pending').length;
@@ -369,9 +371,11 @@ function teacherApp() {
     go(b.dataset.v);
   };
   initStates();
-  go(needSetup(true) ? 'ppl' : 'att');
+  go(needSetup(true) && wide() ? 'ppl' : 'att');
 }
-const isAdmin = () => S.me.role === 'admin';
+const isAdmin = () => !!S.me && S.me.role === 'admin';
+/* เห็นทั้งโรงเรียน = แอดมินที่ไม่ได้เลือก "ที่ฉันสอน" */
+const wide = () => isAdmin() && !S.mine;
 /* คู่ ห้อง+วิชา ที่ครูคนนี้สอน */
 function myPairs() {
   return S.D.teaching.filter(t => t.teacher_id === S.me.id && byId('classes', t.class_id) && byId('subjects', t.subject_id))
@@ -379,30 +383,31 @@ function myPairs() {
     .sort((a, b) => a.label.localeCompare(b.label, 'th'));
 }
 /* ห้องที่เลือกได้ที่หัวจอ: แอดมิน = ทุกห้อง, ครู = ห้องที่สอน */
-function myClasses() { return isAdmin() ? activeClasses() : activeClasses().filter(c => myPairs().some(p => p.class_id === c.id)); }
+function myClasses() { return wide() ? activeClasses() : activeClasses().filter(c => myPairs().some(p => p.class_id === c.id)); }
 /* วิชาที่เลือกได้ในห้องนี้: แอดมิน = ทุกวิชา (วิชาของชั้นนี้ขึ้นก่อน), ครู = วิชาที่สอนห้องนี้ */
-function teachSubs(cid) { return isAdmin() ? S.D.subjects : S.D.subjects.filter(x => myPairs().some(p => p.class_id === cid && p.subject_id === x.id)); }
+function teachSubs(cid) { return wide() ? S.D.subjects : S.D.subjects.filter(x => myPairs().some(p => p.class_id === cid && p.subject_id === x.id)); }
 function initStates() {
   const cs = myClasses();
   let saved = ''; try { saved = localStorage.getItem('cls-' + S.me.id) || ''; } catch (e) {}
   S.cls = cs.some(c => c.id === saved) ? saved : (cs[0] || {}).id || '';
   S.att = { class_id: S.cls, subject_id: '', date: today(), periods: 1 };
-  S.hist = { class_id: S.cls, subject_id: '' }; S.stat = { class_id: S.cls, subject_id: '' }; S.ppl = { class_id: S.cls };
+  S.hist = { class_id: S.cls, subject_id: '' }; S.stat = { class_id: S.cls, subject_id: '' }; S.dash = { class_id: S.cls, subject_id: '' }; S.ppl = { class_id: S.cls };
   S.work.subject = '';
   syncCls();
 }
 function fixSub(st, allowAll) {
   if (allowAll && !st.subject_id) return;
   const subs = teachSubs(st.class_id);
-  if (isAdmin() && st.subject_id && byId('subjects', st.subject_id)) { followSubject(st); return; }
+  if (wide() && st.subject_id && byId('subjects', st.subject_id)) { followSubject(st); return; }
   if (subs.some(x => x.id === st.subject_id)) return;
   const cur = byId('subjects', st.subject_id), same = cur && subs.find(x => x.name === cur.name);
-  st.subject_id = (same || (isAdmin() && subjectsFor(st.class_id).main[0]) || subs[0] || {}).id || '';
+  st.subject_id = (same || (wide() && subjectsFor(st.class_id).main[0]) || subs[0] || {}).id || '';
 }
 function syncCls() {
   if (!myClasses().some(c => c.id === S.cls)) S.cls = (myClasses()[0] || {}).id || '';
   [S.att, S.hist].forEach(st => { st.class_id = S.cls; fixSub(st, false); });
   S.stat.class_id = S.cls; fixSub(S.stat, true);
+  if (S.dash) { S.dash.class_id = S.cls; fixSub(S.dash, true); }
   S.ppl.class_id = S.cls;
   if (S.work.subject && !teachSubs(S.cls).some(x => x.id === S.work.subject)) S.work.subject = '';
 }
@@ -411,13 +416,22 @@ function drawClsPick() {
   let w = $('#clsWrap');
   if (!w) { w = document.createElement('div'); w.id = 'clsWrap'; w.className = 'clswrap'; $('header.top > div').appendChild(w); }
   const cs = myClasses();
-  w.innerHTML = cs.length ? `<label class="clspick"><span>ห้อง</span><select id="clsPick" aria-label="เลือกห้อง">${opts(cs, S.cls)}</select></label>` : '';
+  w.innerHTML = (isAdmin() && !S.viewing ? `<div class="seg mine" id="mineSw" role="group" aria-label="ขอบเขตที่แสดง"><button type="button" data-m="" aria-pressed="${!S.mine}">ทั้งโรงเรียน</button><button type="button" data-m="1" aria-pressed="${!!S.mine}">เฉพาะที่ฉันสอน</button></div>` : '') +
+    (cs.length ? `<label class="clspick"><span>ห้อง</span><select id="clsPick" aria-label="เลือกห้อง">${opts(cs, S.cls)}</select></label>` : '');
   if ($('#clsPick')) $('#clsPick').onchange = e => { setCls(e.target.value); go(S.view === 'grade' ? 'work' : S.view); };
+  if ($('#mineSw')) $('#mineSw').onclick = e => { const b = e.target.closest('button[data-m]'); if (b && !!b.dataset.m !== !!S.mine) setMine(!!b.dataset.m, b); };
+}
+function setMine(on, btn) {
+  return run(btn, async () => {
+    S.mine = on; try { on ? localStorage.setItem('mine-' + S.me.id, '1') : localStorage.removeItem('mine-' + S.me.id); } catch (e) {}
+    await reload(); initStates(); toast(on ? 'แสดงเฉพาะห้องและวิชาที่คุณสอน' : 'แสดงทั้งโรงเรียน');
+    go(S.view === 'mem' || S.view === 'grade' ? 'att' : S.view || 'att');
+  }, { label: 'กำลังสลับ…', overlay: true });
 }
 /* ตัวเลือกวิชา (ห้องเลือกที่หัวจอแล้ว) */
 function pairPicker(st, allSubj) {
   const subs = teachSubs(st.class_id);
-  const html = isAdmin() ? subOpts(S.D.subjects, st.subject_id, allSubj ? 'ทุกวิชา' : '', st.class_id)
+  const html = wide() ? subOpts(S.D.subjects, st.subject_id, allSubj ? 'ทุกวิชา' : '', st.class_id)
     : subOpts(subs, st.subject_id, allSubj && subs.length > 1 ? 'ทุกวิชาที่สอน' : '');
   return `<div><label class="f" for="pkS">วิชา · ${esc(nameOf('classes', st.class_id))}</label><select id="pkS">${html}</select></div>`;
 }
@@ -427,7 +441,7 @@ function bindPair(st, redraw) {
   if ($('#pkP')) $('#pkP').onchange = e => { const [c, sj] = e.target.value.split('|'); st.class_id = c; st.subject_id = sj; redraw(); };
 }
 function moreMenu() {
-  const it = [['stat', 'สถานะงาน', 'ตารางส่งงาน + ค้างส่ง', 'blue'], ['ppl', 'ห้องและนักเรียน', 'ห้อง วิชา นำเข้า Excel', 'green']];
+  const it = [['dash', 'สรุปภาพรวม', 'กราฟการมาเรียน + การส่งงาน', 'orange'], ['stat', 'สถานะงาน', 'ตารางส่งงาน + ค้างส่ง', 'blue'], ['ppl', 'ห้องและนักเรียน', 'ห้อง วิชา นำเข้า Excel', 'green']];
   if (S.me.role === 'admin') it.push(['mem', 'สมาชิก', 'ตั้งบทบาทนักเรียน/ครู', 'pink']);
   if (S.me.role === 'admin' && !S.viewing) it.push(['view', 'สลับมุมมอง', 'ดูหน้าจอแบบที่ครูหรือนักเรียนเห็น', 'purple']);
   modal(`<h2>เมนูเพิ่มเติม</h2><div style="margin-top:14px">${it.map(x => `<button class="tile menu-i" data-go="${x[0]}"><span class="ic" style="background:var(--${x[3]})">${ICON[x[0]] || ICON.more}</span><span><b>${x[1]}</b><br><span class="muted small">${x[2]}</span></span></button>`).join('')}</div><button class="btn" data-close style="width:100%">ปิด</button>`);
@@ -438,16 +452,20 @@ function go(v) {
   if (S.att && v !== 'mem') { syncCls(); drawClsPick(); }
   $$('#tabs button').forEach(b => b.setAttribute('aria-current', b.dataset.v === v));
   $$('#bnav button').forEach(b => b.setAttribute('aria-current', b.dataset.v === v || (b.dataset.v === 'more' && !!MORE[v]) || (b.dataset.v === 'work' && v === 'grade')));
-  ({ att: vAtt, hist: vHist, work: vWork, grade: vGrade, stat: vStat, ppl: vPpl, mem: vMem })[v]();
+  ({ att: vAtt, hist: vHist, work: vWork, grade: vGrade, stat: vStat, dash: vDash, ppl: vPpl, mem: vMem })[v]();
   window.scrollTo(0, 0);
 }
 const activeClasses = () => S.D.classes.filter(c => !truthy(c.archived));
 function needSetup(check) {
-  if (!isAdmin()) {
+  if (!wide()) {
     if (myPairs().length) return false;
     if (check) return true;
-    main.innerHTML = `<div class="hero">${MASCOT}<div class="in"><div class="lbl">เริ่มต้นใช้งาน</div><h2 style="margin-top:6px">ตั้ง "ห้องที่ฉันสอน" ก่อน</h2><p class="muted">เลือกว่าสอนวิชาอะไร ห้องไหนบ้าง ระบบจะแสดงเฉพาะห้องเหล่านั้นให้</p><button class="btn acc" id="gp">ตั้งห้องที่ฉันสอน</button></div></div>`;
-    $('#gp').onclick = () => teachingEditor(S.me.id); return true;
+    if (isAdmin()) {
+      main.innerHTML = `<div class="hero">${MASCOT}<div class="in"><div class="lbl">โหมด "ที่ฉันสอน"</div><h2 style="margin-top:6px">ยังไม่ได้กำหนดวิชาที่คุณสอน</h2><p class="muted">ตั้งวิชาและห้องที่คุณสอนเอง หรือกลับไปดูทั้งโรงเรียน</p><div class="row"><button class="btn acc" id="gp">ตั้งวิชาที่ฉันสอน</button><button class="btn" id="gw">ดูทั้งโรงเรียน</button></div></div></div>`;
+      $('#gp').onclick = () => teachingEditor(S.me.id); $('#gw').onclick = e => setMine(false, e.currentTarget); return true;
+    }
+    main.innerHTML = `<div class="hero">${MASCOT}<div class="in"><div class="lbl">อนุมัติแล้ว</div><h2 style="margin-top:6px">รอแอดมินกำหนดวิชาและห้องที่สอน</h2><p class="muted">เมื่อแอดมินกำหนดให้แล้ว ห้องและวิชาของคุณจะขึ้นที่นี่ กดปุ่มด้านล่างเพื่อเช็คอีกครั้ง</p><button class="btn acc" id="gp">เช็คอีกครั้ง</button></div></div>`;
+    $('#gp').onclick = e => run(e.currentTarget, async () => { await reload(); initStates(); go(S.view || 'att'); }, 'กำลังเช็ค…'); return true;
   }
   if (S.D.classes.length && S.D.subjects.length) return false;
   if (check) return true;
@@ -622,7 +640,7 @@ function vWork() {
   list = w.tab === 'draft' ? drafts : list.filter(a => a.status === 'published');
   list.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   main.innerHTML = `<div class="bar"><div class="seg" id="wTab"><button data-t="active" aria-pressed="${w.tab === 'active'}">มอบแล้ว</button><button data-t="draft" aria-pressed="${w.tab === 'draft'}">ฉบับร่าง (${drafts.length})</button></div>
-    <span class="tbl-actions"><select id="wSub" style="width:auto;max-width:60vw">${isAdmin() ? subOpts(D.subjects, w.subject, 'ทุกวิชา', S.cls) : subOpts(teachSubs(S.cls), w.subject, 'ทุกวิชา')}</select><button class="btn pri" id="wNew">+ สร้างงาน</button></span></div>
+    <span class="tbl-actions"><select id="wSub" style="width:auto;max-width:60vw">${wide() ? subOpts(D.subjects, w.subject, 'ทุกวิชา', S.cls) : subOpts(teachSubs(S.cls), w.subject, 'ทุกวิชา')}</select><button class="btn pri" id="wNew">+ สร้างงาน</button></span></div>
   ${list.length ? list.map(a => {
     const all = D.targets.filter(t => t.assignment_id === a.id), tg = all.filter(t => t.class_id === S.cls), nOther = all.length - tg.length;
     const tot = tg.reduce((s, t) => { const x = targetStats(a, t); s.total += x.total; s.sent += x.sent; s.wait += x.wait; return s; }, { total: 0, sent: 0, wait: 0 });
@@ -644,7 +662,7 @@ function vWork() {
 }
 function editAssignment(a) {
   const D = S.D, isNew = !a;
-  const pairsOk = (c, sj) => isAdmin() || myPairs().some(x => x.class_id === c && x.subject_id === sj);
+  const pairsOk = (c, sj) => wide() || myPairs().some(x => x.class_id === c && x.subject_id === sj);
   a = a || { subject_id: S.work.subject || S.att.subject_id || (teachSubs(S.cls)[0] || {}).id, title: '', description: '', links: [], files: [], has_score: true, max_score: 10, pass_score: '', weight: '', late_days: 3, allow_resubmit: false };
   const tg = a.id ? D.targets.filter(t => t.assignment_id === a.id) : [];
   const due0 = toInput(new Date(Date.now() + 7 * 86400000).setHours(16, 30, 0, 0));
@@ -653,7 +671,7 @@ function editAssignment(a) {
   main.onclick = null;
   main.innerHTML = `<div class="bar"><h2>${isNew ? 'สร้างงานใหม่' : 'แก้ไขงาน'}</h2><button class="btn" id="eBack">กลับ</button></div>
   <form class="card" id="eF">
-    <div class="row"><div><label class="f" for="eS">วิชา *</label><select id="eS">${isAdmin() ? subOpts(D.subjects, a.subject_id, '', S.cls) : subOpts(teachSubs(S.cls).concat(isNew || teachSubs(S.cls).some(x => x.id === a.subject_id) ? [] : [byId('subjects', a.subject_id)].filter(Boolean)), a.subject_id)}</select></div></div>
+    <div class="row"><div><label class="f" for="eS">วิชา *</label><select id="eS">${wide() ? subOpts(D.subjects, a.subject_id, '', S.cls) : subOpts(teachSubs(S.cls).concat(isNew || teachSubs(S.cls).some(x => x.id === a.subject_id) ? [] : [byId('subjects', a.subject_id)].filter(Boolean)), a.subject_id)}</select></div></div>
     <label class="f" for="eT" style="margin-top:10px">ชื่องาน *</label><input id="eT" value="${esc(a.title)}" placeholder="เช่น ใบงานที่ 1 เรื่องเศษส่วน" required maxlength="150">
     <label class="f" for="eD" style="margin-top:10px">รายละเอียด / คำสั่งงาน</label><textarea id="eD">${esc(a.description)}</textarea>
     <label class="f" for="eL" style="margin-top:10px">ลิงก์ (บรรทัดละ 1 ลิงก์)</label><textarea id="eL" style="min-height:60px" placeholder="https://">${esc((a.links || []).join('\n'))}</textarea>
@@ -668,7 +686,7 @@ function editAssignment(a) {
     <div class="row"><div><label class="f" for="eLate">ส่งช้าได้กี่วัน (เกินนี้ = ช้ามาก)</label><input type="number" id="eLate" min="0" value="${esc(a.late_days)}"></div>
     <div><label><input type="checkbox" id="eRe" ${truthy(a.allow_resubmit) ? 'checked' : ''}> ให้นักเรียนแก้/ส่งใหม่ได้หลังครูตรวจ</label></div></div>
     <h3 style="margin:18px 0 8px">มอบให้ ${esc(nameOf('classes', S.cls))}</h3>
-    <div class="row"><div><label class="f" for="eDue">กำหนดส่ง *</label><input type="datetime-local" id="eDue" value="${esc(myT ? toInput(myT.due_at) : due0)}"></div>
+    <div class="row dt"><div><label class="f" for="eDue">กำหนดส่ง *</label><input type="datetime-local" id="eDue" value="${esc(myT ? toInput(myT.due_at) : due0)}"></div>
     <div><label class="f" for="eClose">ปิดรับงาน (ไม่บังคับ)</label><input type="datetime-local" id="eClose" value="${esc(myT ? toInput(myT.close_at) : '')}"></div></div>
     ${otherT.length ? `<p class="muted small">งานนี้มอบให้ ${esc(otherT.map(t => nameOf('classes', t.class_id)).join(', '))} ด้วย กำหนดส่งของห้องเหล่านั้นไม่เปลี่ยน</p>` : ''}
     <div class="bar" style="margin-top:18px">${isNew ? '<span></span>' : '<button type="button" class="btn danger" id="eDel">ลบงาน</button>'}<span class="tbl-actions"><button type="button" class="btn" id="eDraft">บันทึกฉบับร่าง</button><button class="btn pri" id="ePub">${a.status === 'published' ? 'บันทึก' : 'มอบหมายงาน'}</button></span></div>
@@ -712,7 +730,7 @@ function editAssignment(a) {
 function targetMenu(t) {
   const a = byId('assignments', t.assignment_id);
   modal(`<h2>${esc(nameOf('classes', t.class_id))}</h2><p class="muted">${esc(a.title)}</p>
-  <div class="row"><div><label class="f" for="tDue">กำหนดส่ง</label><input type="datetime-local" id="tDue" value="${esc(toInput(t.due_at))}"></div><div><label class="f" for="tCl">ปิดรับงาน</label><input type="datetime-local" id="tCl" value="${esc(toInput(t.close_at))}"></div></div>
+  <div class="row dt"><div><label class="f" for="tDue">กำหนดส่ง</label><input type="datetime-local" id="tDue" value="${esc(toInput(t.due_at))}"></div><div><label class="f" for="tCl">ปิดรับงาน</label><input type="datetime-local" id="tCl" value="${esc(toInput(t.close_at))}"></div></div>
   <p><label><input type="checkbox" id="tClosed" ${truthy(t.closed) ? 'checked' : ''}> ปิดรับส่งงานห้องนี้ทันที</label></p>
   <p><label><input type="checkbox" id="tPub" ${truthy(t.results_published) ? 'checked' : ''}> ประกาศผล (นักเรียนห้องนี้เห็นคะแนนและความเห็น)</label></p>
   <div class="bar"><button class="btn" data-close>ยกเลิก</button><button class="btn pri" id="tOk">บันทึก</button></div>`);
@@ -823,18 +841,108 @@ function vStat() {
   }, 'กำลังสร้างไฟล์…');
 }
 
+/* ---------- สรุปภาพรวม (แดชบอร์ด) ---------- */
+const pctCol = p => p == null ? 'var(--soft)' : p >= 80 ? 'var(--green)' : p >= 60 ? 'var(--yellow)' : 'var(--pink)';
+const pctOf = (a, b) => b ? Math.round(a / b * 100) : null;
+function hbar(label, p, right, sub) {
+  return `<div class="hb"><div class="hb-l">${label}${sub ? `<span class="muted small">${sub}</span>` : ''}</div><div class="hb-t" role="img" aria-label="${p == null ? 'ไม่มีข้อมูล' : p + '%'}"><i style="width:${p || 0}%;background:${pctCol(p)}"></i></div><b class="hb-r">${right}</b></div>`;
+}
+/* การมาเรียนของห้อง (วิชาเดียว หรือทุกวิชาที่เห็น) */
+function attSummary(cid, sid) {
+  const ses = S.D.att_sessions.filter(x => x.class_id === cid && (!sid || x.subject_id === sid) && !truthy(x.holiday)).sort((a, b) => a.date.localeCompare(b.date));
+  const ids = {}; ses.forEach(x => { ids[x.id] = x; });
+  const mix = { present: 0, late: 0, sick: 0, leave: 0, absent: 0 }, per = {}, day = {};
+  S.D.att_records.forEach(r => {
+    const x = ids[r.session_id]; if (!x || !mix.hasOwnProperty(r.status)) return;
+    const w = num(x.periods) || 1, ok = r.status === 'present' || r.status === 'late';
+    mix[r.status] += w;
+    const p = per[r.student_id] = per[r.student_id] || { tot: 0, ok: 0, absent: 0, late: 0 };
+    p.tot += w; if (ok) p.ok += w; if (r.status === 'absent') p.absent += w; if (r.status === 'late') p.late += w;
+    const d = day[x.date] = day[x.date] || { tot: 0, ok: 0 }; d.tot += w; if (ok) d.ok += w;
+  });
+  const tot = KEYS.reduce((s, k) => s + mix[k], 0);
+  const days = Object.keys(day).sort().map(d => ({ date: d, pct: pctOf(day[d].ok, day[d].tot) }));
+  return { sessions: ses.length, mix, tot, pct: pctOf(mix.present + mix.late, tot), per, days };
+}
+/* การส่งงานของห้อง: นับเฉพาะงานที่ถึงกำหนดแล้ว */
+function workSummary(cid, sid) {
+  const st = classStudents(cid), now = Date.now();
+  const list = S.D.targets.filter(t => t.class_id === cid).map(t => ({ t, a: byId('assignments', t.assignment_id) }))
+    .filter(x => x.a && x.a.status === 'published' && (!sid || x.a.subject_id === sid))
+    .sort((x, y) => String(x.t.due_at).localeCompare(String(y.t.due_at)));
+  const miss = {}; let sent = 0, need = 0;
+  const rows = list.map(x => {
+    let s1 = 0, n1 = 0, m1 = 0;
+    st.forEach(s => {
+      const c = workCell(x.a, x.t, s, S.D.submissions.find(y => y.assignment_id === x.a.id && y.student_id === s.id));
+      if (c.key === 'excused') return;
+      n1++; if (c.key === 'graded' || c.key === 'waiting' || c.key === 'returned') s1++;
+      if (c.key === 'missing') { m1++; miss[s.id] = (miss[s.id] || 0) + 1; }
+    });
+    const due = x.t.due_at && new Date(x.t.due_at).getTime() < now;
+    if (due) { sent += s1; need += n1; }
+    return { a: x.a, t: x.t, sent: s1, n: n1, miss: m1, due };
+  });
+  return { rows, miss, pct: pctOf(sent, need), missTotal: Object.keys(miss).reduce((s, k) => s + miss[k], 0) };
+}
+function trendSvg(days) {
+  const d = days.slice(-20), n = d.length, W = Math.max(n * 18, 120), H = 110;
+  if (!n) return '';
+  const bw = W / n;
+  const bars = d.map((x, i) => { const h = Math.max(2, (x.pct || 0) * 0.9); return `<rect x="${(i * bw + 3).toFixed(1)}" y="${(100 - h).toFixed(1)}" width="${(bw - 6).toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${pctCol(x.pct)}" stroke="currentColor" stroke-width="1.5"><title>${esc(thDate(x.date))} ${x.pct}%</title></rect>`; }).join('');
+  return `<svg class="trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="% มาเรียนรายวัน ${n} วันล่าสุด">
+    <line x1="0" x2="${W}" y1="${100 - 72}" y2="${100 - 72}" stroke="currentColor" stroke-dasharray="4 4" stroke-width="1" opacity=".5"/>${bars}
+    <line x1="0" x2="${W}" y1="100.5" y2="100.5" stroke="currentColor" stroke-width="2"/></svg>
+    <div class="bar small muted"><span>${esc(thDate(d[0].date))}</span><span>เส้นประ = 80%</span><span>${esc(thDate(d[n - 1].date))}</span></div>`;
+}
+function vDash() {
+  if (needSetup()) return;
+  const st = S.dash, cid = st.class_id, sid = st.subject_id;
+  const A = attSummary(cid, sid), W = workSummary(cid, sid), stu = classStudents(cid);
+  const watch = stu.map(s => { const p = A.per[s.id] || { tot: 0, ok: 0, absent: 0 }; return { s, pct: pctOf(p.ok, p.tot), absent: p.absent, miss: W.miss[s.id] || 0 }; })
+    .filter(r => (r.pct != null && r.pct < 80) || r.absent >= 2 || r.miss > 0)
+    .sort((a, b) => (a.pct == null ? 101 : a.pct) - (b.pct == null ? 101 : b.pct) || b.miss - a.miss);
+  const mixBar = A.tot ? `<div class="mixbar">${KEYS.filter(k => A.mix[k]).map(k => `<i class="c-${k}" style="flex:${A.mix[k]}" title="${ST_FULL[k]} ${A.mix[k]}"></i>`).join('')}</div>
+    <div class="legend">${KEYS.map(k => `<span><i class="dot c-${k}"></i>${ST[k]} ${A.mix[k]} <span class="muted">(${pctOf(A.mix[k], A.tot)}%)</span></span>`).join('')}</div>` : '';
+  let compare = '';
+  if (wide()) {
+    const rows = activeClasses().map(c => ({ c, a: attSummary(c.id, ''), w: workSummary(c.id, '') }));
+    compare = `<div class="card"><h2>เทียบทุกห้อง <span class="muted small">ทุกวิชา</span></h2>
+      ${rows.map(r => `<div class="cmp"><b>${esc(r.c.name)}</b>${hbar('มาเรียน', r.a.pct, r.a.pct == null ? '-' : r.a.pct + '%')}${hbar('ส่งงาน', r.w.pct, r.w.pct == null ? '-' : r.w.pct + '%')}</div>`).join('') || '<p class="muted">ยังไม่มีห้อง</p>'}
+      <p class="muted small">มาเรียน = (มา + สาย) ÷ คาบที่เช็ค · ส่งงาน = นับเฉพาะงานที่ถึงกำหนดแล้ว ไม่นับคนที่ครูให้ไม่ต้องส่ง</p></div>`;
+  }
+  main.innerHTML = `<div class="card"><div class="row">${pairPicker(st, true)}</div></div>
+  <div class="stats4">
+    <div><span class="chip green">มาเรียน</span><b>${A.pct == null ? '-' : A.pct + '%'}</b></div>
+    <div><span class="chip blue">เช็คแล้ว</span><b>${A.sessions}<small class="muted" style="font-size:13px"> ครั้ง</small></b></div>
+    <div><span class="chip yellow">ส่งงาน</span><b>${W.pct == null ? '-' : W.pct + '%'}</b></div>
+    <div><span class="chip pink">ค้างส่ง</span><b>${W.missTotal}<small class="muted" style="font-size:13px"> ชิ้น</small></b></div></div>
+  <div class="grid2">
+  <div class="card"><h2>การมาเรียนรายวัน</h2>${A.days.length ? trendSvg(A.days) + mixBar : '<p class="muted">ยังไม่มีการเช็คชื่อ</p>'}</div>
+  <div class="card"><h2>การส่งงานแต่ละชิ้น</h2>${W.rows.length ? W.rows.slice().reverse().map(r => hbar(esc(r.a.title), pctOf(r.sent, r.n), `${r.sent}/${r.n}`, r.due ? (r.miss ? `ค้าง ${r.miss} คน` : 'ครบแล้ว') : 'ยังไม่ถึงกำหนด')).join('') : '<p class="muted">ยังไม่มีงานที่มอบให้</p>'}</div>
+  </div>
+  <div class="card"><div class="bar"><h2>นักเรียนที่ควรติดตาม</h2><span class="chip pink">${watch.length} คน</span></div>
+    ${watch.length ? watch.map(r => `<div class="wl"><span class="wl-no">${esc(r.s.no || '-')}</span><div class="wl-b"><b>${esc(r.s.full_name)}</b>${r.s.nickname ? ` <span class="muted small">(${esc(r.s.nickname)})</span>` : ''}
+      <div class="wl-c"><span class="cell" style="background:${pctCol(r.pct)}">มา ${r.pct == null ? '-' : r.pct + '%'}</span>${r.absent ? `<span class="cell c-absent">ขาด ${r.absent} คาบ</span>` : ''}${r.miss ? `<span class="cell c-missing">ค้าง ${r.miss} ชิ้น</span>` : ''}</div></div></div>`).join('') + `
+    <p class="muted small">แสดงคนที่มาเรียนต่ำกว่า 80% ขาดตั้งแต่ 2 คาบ หรือมีงานเลยกำหนดที่ยังไม่ส่ง</p>` : '<p class="muted">ไม่มีใครน่าห่วง เยี่ยมมาก</p>'}</div>
+  ${compare}`;
+  bindPair(st, vDash);
+}
+
 /* ---------- ห้อง วิชา นักเรียน ---------- */
 function vPpl() {
   const p = S.ppl, D = S.D;
   if (!byId('classes', p.class_id)) p.class_id = (activeClasses()[0] || {}).id || '';
   const st = p.class_id ? classStudents(p.class_id) : [];
   const admin = S.me.role === 'admin';
+  if (!admin && needSetup()) return;
+  const allC = admin ? (D.all_classes || D.classes) : D.classes, allS = admin ? (D.all_subjects || D.subjects) : D.subjects;
   main.innerHTML = `<div class="grid2">
    ${admin ? `<div class="card"><div class="bar"><h2>ห้องเรียน</h2><button class="btn sm pri" id="cAdd">+ เพิ่มห้อง</button></div>
-     ${D.classes.length ? `<table><tbody>${D.classes.map(c => `<tr><td><b>${esc(c.name)}</b> <span class="muted small">${esc(c.term)}${truthy(c.archived) ? ' · ปิดแล้ว' : ''}</span></td><td class="right muted small">${classStudents(c.id).length} คน</td><td class="right"><button class="btn sm" data-ec="${esc(c.id)}">แก้ไข</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted">ยังไม่มีห้อง เช่น ม.1/1</p>'}</div>`
-     : `<div class="card"><div class="bar"><h2>ห้องที่ฉันสอน</h2><button class="btn sm acc" id="myT">แก้ไข</button></div><div class="chips">${myPairs().map(x => `<span class="chip out yellow">${esc(x.label)}</span>`).join('') || '<span class="muted">ยังไม่ได้ตั้ง</span>'}</div><p class="muted small">เห็นและจัดการได้เฉพาะห้องและวิชาในรายการนี้</p></div>`}
+     ${allC.length ? `<table><tbody>${allC.map(c => `<tr><td><b>${esc(c.name)}</b> <span class="muted small">${esc(c.term)}${truthy(c.archived) ? ' · ปิดแล้ว' : ''}</span></td><td class="right muted small">${classStudents(c.id).length} คน</td><td class="right"><button class="btn sm" data-ec="${esc(c.id)}">แก้ไข</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted">ยังไม่มีห้อง เช่น ม.1/1</p>'}</div>`
+     : `<div class="card"><div class="bar"><h2>ห้องที่ฉันสอน</h2></div><div class="chips">${myPairs().map(x => `<span class="chip out yellow">${esc(x.label)}</span>`).join('') || '<span class="muted">ยังไม่ได้ตั้ง</span>'}</div><p class="muted small">เห็นและจัดการได้เฉพาะห้องและวิชาในรายการนี้ ถ้าต้องการเพิ่มหรือแก้ ติดต่อแอดมิน</p></div>`}
    <div class="card"><div class="bar"><h2>วิชา</h2><button class="btn sm pri" id="sAdd">+ เพิ่มวิชา</button></div>
-     ${D.subjects.length ? `<table><tbody>${subGroups(D.subjects).map(g => (g.label ? `<tr class="grp"><td colspan="2">${esc(g.label)} <span class="muted small">${g.items.length} วิชา</span></td></tr>` : '') + g.items.map(s => `<tr><td><b>${esc(s.name)}</b> <span class="muted small">${esc(s.code)}</span></td><td class="right"><button class="btn sm" data-es="${esc(s.id)}">แก้ไข</button></td></tr>`).join('')).join('')}</tbody></table>` : '<p class="muted">ยังไม่มีวิชา เช่น คณิตศาสตร์ ค21101</p>'}</div></div>
+     ${allS.length ? `<table><tbody>${subGroups(allS).map(g => (g.label ? `<tr class="grp"><td colspan="2">${esc(g.label)} <span class="muted small">${g.items.length} วิชา</span></td></tr>` : '') + g.items.map(s => `<tr><td><b>${esc(s.name)}</b> <span class="muted small">${esc(s.code)}</span></td><td class="right"><button class="btn sm" data-es="${esc(s.id)}">แก้ไข</button></td></tr>`).join('')).join('')}</tbody></table>` : '<p class="muted">ยังไม่มีวิชา เช่น คณิตศาสตร์ ค21101</p>'}</div></div>
   <div class="card"><div class="bar"><h2>รายชื่อนักเรียน ${esc(nameOf('classes', p.class_id))}</h2><span class="tbl-actions">
     <button class="btn sm" id="stLink">ลิงก์ไลน์กลุ่ม</button><button class="btn sm" id="stAdd">+ เพิ่มคน</button><button class="btn sm acc" id="stImp">นำเข้าจาก Excel</button></span></div>
     ${st.length ? `<table class="stack"><thead><tr><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th><th>ชื่อเล่น</th><th>LINE</th><th></th></tr></thead><tbody>
@@ -842,7 +950,6 @@ function vPpl() {
     <p class="muted small">นักเรียนผูก LINE เองตอนเปิดลิงก์ครั้งแรกโดยกรอกรหัสนักเรียน · ${st.filter(s => s.has_line).length}/${st.length} คนผูกแล้ว</p>` : '<p class="muted">ยังไม่มีนักเรียนในห้องนี้ นำเข้าจาก Excel ได้เลย</p>'}</div>`;
   if ($('#pC')) $('#pC').onchange = e => { setCls(e.target.value); go('ppl'); };
   if ($('#cAdd')) $('#cAdd').onclick = () => editClass({});
-  if ($('#myT')) $('#myT').onclick = () => teachingEditor(S.me.id);
   if ($('#stLink')) $('#stLink').onclick = () => p.class_id ? classLink(p.class_id) : toast('ยังไม่มีห้อง');
   $('#sAdd').onclick = () => editSubject({});
   $('#stAdd').onclick = () => p.class_id ? editStudent({ class_id: p.class_id }) : toast('เพิ่มห้องก่อน');
@@ -1027,10 +1134,10 @@ function teachingEditor(tid, justApproved) {
   <div class="row"><div><label class="f" for="tpS">วิชา</label><select id="tpS">${subOpts(subs, '')}</select></div></div>
   <label class="f" style="margin-top:10px">ห้อง (เลือกได้หลายห้อง)</label><div class="chips" id="tpC">${cls.map(c => `<label class="chip out" style="cursor:pointer;font-size:14px;padding:6px 12px"><input type="checkbox" value="${esc(c.id)}" style="width:18px;height:18px"> ${esc(c.name)}</label>`).join('')}</div>
   <button type="button" class="btn" id="tpAdd" style="margin-top:12px;width:100%">+ เพิ่มลงรายการ</button>
-  ${subs.length ? '' : '<p class="muted small">ยังไม่มีวิชาในระบบ ให้แอดมินหรือครูเพิ่มวิชาในหน้า "ห้องและนักเรียน" ก่อน</p>'}
+  ${subs.length ? '' : '<p class="muted small">ยังไม่มีวิชาในระบบ เพิ่มวิชาในหน้า "ห้องและนักเรียน" ก่อน</p>'}
   <div class="bar" style="margin-top:16px"><button class="btn" data-close>ยกเลิก</button><button class="btn pri" id="tpOk">บันทึก</button></div>`);
   draw();
-  if (justApproved) $('#modalBody p.muted').insertAdjacentHTML('afterend', '<p class="warnbox small">เลือกวิชาและห้องที่ครูคนนี้สอน ครูจะเห็นเฉพาะห้องและวิชาเหล่านี้ (ข้ามไปก่อนได้ ครูตั้งเองทีหลังได้)</p>');
+  if (justApproved) $('#modalBody p.muted').insertAdjacentHTML('afterend', '<p class="warnbox small">เลือกวิชาและห้องที่ครูคนนี้สอน ครูจะเห็นเฉพาะห้องและวิชาเหล่านี้ (ข้ามไปก่อนได้ กำหนดทีหลังได้ที่แท็บสมาชิก ครูจะยังใช้งานไม่ได้จนกว่าจะกำหนด)</p>');
   /* เลือกวิชาแล้ว ติ๊กห้องของชั้นนั้นให้อัตโนมัติ (แก้ได้) */
   $('#tpS').onchange = e => {
     const sj = subs.find(x => x.id === e.target.value), lv = subLevel(sj);
@@ -1049,7 +1156,7 @@ function teachingEditor(tid, justApproved) {
     await api('setTeaching', { teacher_id: tid, pairs });
     await reload(); closeModal(); toast('บันทึกตารางสอนแล้ว');
     if (tid === S.me.id) initStates();
-    go(S.view === 'mem' ? 'mem' : needSetup(true) ? 'ppl' : S.view || 'att');
+    go(S.view === 'mem' ? 'mem' : needSetup(true) && wide() ? 'ppl' : S.view || 'att');
   }, 'กำลังบันทึก…');
 }
 function classLink(cid) {
@@ -1123,7 +1230,11 @@ function stuAtt() {
   const H = S.H, bySub = {};
   H.attendance.forEach(r => { (bySub[r.subject_id] = bySub[r.subject_id] || []).push(r); });
   main.onclick = null;
-  main.innerHTML = Object.keys(bySub).length ? Object.keys(bySub).map(sid => {
+  let aT = 0, aOk = 0; H.attendance.forEach(r => { if (!truthy(r.holiday) && r.status) { const w = num(r.periods) || 1; aT += w; if (r.status === 'present' || r.status === 'late') aOk += w; } });
+  const sums = Object.keys(bySub).map(sid => { let t = 0, o = 0; bySub[sid].forEach(r => { if (!truthy(r.holiday) && r.status) { const w = num(r.periods) || 1; t += w; if (r.status === 'present' || r.status === 'late') o += w; } }); return { name: (H.subjects.find(x => x.id === sid) || {}).name || '', pct: pctOf(o, t), t, o }; });
+  const top = Object.keys(bySub).length ? `<div class="card"><div class="bar"><h2>สรุปการมาเรียน</h2><b style="font-size:26px">${aT ? pctOf(aOk, aT) + '%' : '-'}</b></div>
+    ${sums.map(x => hbar(esc(x.name), x.pct, x.pct == null ? '-' : x.pct + '%', `มา ${x.o}/${x.t} คาบ`)).join('')}<p class="muted small">นับ มา + สาย · เขียว 80% ขึ้นไป · เหลือง 60–79% · ชมพู ต่ำกว่า 60%</p></div>` : '';
+  main.innerHTML = top + (Object.keys(bySub).length ? Object.keys(bySub).map(sid => {
     const rs = bySub[sid].sort((a, b) => a.date.localeCompare(b.date)), c = { present: 0, late: 0, sick: 0, leave: 0, absent: 0 }; let tot = 0;
     rs.forEach(r => { if (!truthy(r.holiday) && r.status) { const w = num(r.periods) || 1; c[r.status] += w; tot += w; } });
     const pct = tot ? Math.round((c.present + c.late) / tot * 100) : null;
@@ -1131,7 +1242,7 @@ function stuAtt() {
     return `<div class="card"><div class="bar"><h2>${esc(sname)}</h2><b style="font-size:22px">${pct == null ? '-' : pct + '%'}</b></div>
     <div class="legend">${KEYS.map(k => `<span><i class="dot c-${k}"></i>${ST_FULL[k]} ${c[k]}</span>`).join('')}</div>
     <div class="files">${rs.map(r => `<span title="${esc(thDate(r.date))} ${esc(r.note || '')}" class="cell c-${truthy(r.holiday) ? 'holiday' : r.status || 'pending'}" style="min-width:58px">${esc(thDate(r.date))}</span>`).join('')}</div></div>`;
-  }).join('') : '<div class="card empty">ยังไม่มีข้อมูลการเข้าเรียน</div>';
+  }).join('') : '<div class="card empty">ยังไม่มีข้อมูลการเข้าเรียน</div>');
 }
 
 window.APP_BOOT = boot;
