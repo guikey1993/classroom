@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ห้องเรียนออนไลน์</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mitr:wght@400;500;600&family=IBM+Plex+Sans+Thai+Looped:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="netbar" aria-hidden="true"></div>
+<header class="top">
+  <div><div class="hello" id="hello">ห้องเรียนออนไลน์</div><h1 id="appTitle">สวัสดี</h1><div class="chips" id="chips"></div></div>
+  <div class="who" id="who" aria-hidden="true"></div>
+</header>
+<nav class="tabs" id="tabs" hidden></nav>
+<nav class="bnav" id="bnav" hidden></nav>
+<main id="main"><div class="boot" role="status"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div><b>กำลังเปิดระบบ…</b></div></main>
+<div id="modal" class="modal" hidden><div class="sheet" role="dialog" aria-modal="true"><div id="modalBody"></div></div></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="config.js"></script>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
