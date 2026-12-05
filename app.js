@@ -186,7 +186,7 @@ async function run(btn, fn, opt) {
     if (isBtn) { btn._h = btn.innerHTML; btn.style.minWidth = btn.offsetWidth + 'px'; btn.innerHTML = SPIN + esc(opt.label || 'กำลังบันทึก…'); }
   }
   others.forEach(b => b.disabled = true);
-  if (opt.overlay) busy(opt.overlay, opt.sub);
+  if (opt.overlay) busy(opt.overlay === true ? (opt.label || 'กำลังโหลด…') : opt.overlay, opt.sub);
   try { return await fn(); } catch (e) { toast(e.message || String(e)); throw e; }
   finally {
     if (opt.overlay) unbusy();
@@ -389,6 +389,9 @@ function teachSubs(cid) { return wide() ? S.D.subjects : S.D.subjects.filter(x =
 function initStates() {
   const cs = myClasses();
   let saved = ''; try { saved = localStorage.getItem('cls-' + S.me.id) || ''; } catch (e) {}
+  /* เปิดจากลิงก์ไลน์กลุ่มห้องไหน (?c=) ให้เปิดห้องนั้น ถ้าเป็นห้องที่สอน (ใช้ครั้งแรกที่เปิดเท่านั้น) */
+  let hint = ''; if (!S.hintUsed) { S.hintUsed = true; try { hint = new URLSearchParams(location.search).get('c') || ''; } catch (e) {} }
+  if (hint && cs.some(c => c.id === hint)) { saved = hint; try { localStorage.setItem('cls-' + S.me.id, hint); } catch (e) {} }
   S.cls = cs.some(c => c.id === saved) ? saved : (cs[0] || {}).id || '';
   S.att = { class_id: S.cls, subject_id: '', date: today(), periods: 1 };
   S.hist = { class_id: S.cls, subject_id: '' }; S.stat = { class_id: S.cls, subject_id: '' }; S.dash = { class_id: S.cls, subject_id: '' }; S.ppl = { class_id: S.cls };
@@ -426,7 +429,7 @@ function setMine(on, btn) {
     S.mine = on; try { on ? localStorage.setItem('mine-' + S.me.id, '1') : localStorage.removeItem('mine-' + S.me.id); } catch (e) {}
     await reload(); initStates(); toast(on ? 'แสดงเฉพาะห้องและวิชาที่คุณสอน' : 'แสดงทั้งโรงเรียน');
     go(S.view === 'mem' || S.view === 'grade' ? 'att' : S.view || 'att');
-  }, { label: 'กำลังสลับ…', overlay: true });
+  }, { label: 'กำลังสลับ…', overlay: 'Loading...' });
 }
 /* ตัวเลือกวิชา (ห้องเลือกที่หัวจอแล้ว) */
 function pairPicker(st, allSubj) {
@@ -1154,28 +1157,30 @@ function teachingEditor(tid, justApproved) {
   const draw = () => {
     $('#tPairs').innerHTML = pairs.length ? pairs.map((x, i) => `<span class="chip out yellow" style="font-size:14px">${esc(subLabel(subs.find(s => s.id === x.subject_id)))} · ${esc(nm(cls, x.class_id))} <button type="button" class="btn sm" data-rm="${i}" aria-label="เอาออก" style="min-height:26px;padding:0 8px;box-shadow:none">×</button></span>`).join('') : '<span class="muted">ยังไม่มี เพิ่มด้านล่าง</span>';
   };
-  modal(`<h2>${esc(who)}</h2><p class="muted small">เพิ่มเป็นคู่ วิชา + ห้อง เช่น คณิตศาสตร์ ม.1/1 ถ้าสอนหลายวิชาในห้องเดียวกัน ให้เพิ่มทีละวิชา</p>
+  modal(`<h2>${esc(who)}</h2><p class="muted small">เลือกห้อง แล้วเลือกวิชาของชั้นนั้น กด "+ เพิ่มลงรายการ" ทีละวิชา ห้องจะค้างไว้ให้เพิ่มวิชาถัดไปได้ทันที</p>
   <div class="chips" id="tPairs" style="margin:10px 0 14px"></div>
-  <div class="row"><div><label class="f" for="tpS">วิชา</label><select id="tpS">${subOpts(subs, '')}</select></div></div>
-  <label class="f" style="margin-top:10px">ห้อง (เลือกได้หลายห้อง)</label><div class="chips" id="tpC">${cls.map(c => `<label class="chip out" style="cursor:pointer;font-size:14px;padding:6px 12px"><input type="checkbox" value="${esc(c.id)}" style="width:18px;height:18px"> ${esc(c.name)}</label>`).join('')}</div>
+  <div class="row"><div><label class="f" for="tpC">ห้อง</label><select id="tpC">${opts(cls, (cls[0] || {}).id)}</select></div>
+  <div><label class="f" for="tpS">วิชา</label><select id="tpS"></select></div></div>
   <button type="button" class="btn" id="tpAdd" style="margin-top:12px;width:100%">+ เพิ่มลงรายการ</button>
   ${subs.length ? '' : '<p class="muted small">ยังไม่มีวิชาในระบบ เพิ่มวิชาในหน้า "ห้องและนักเรียน" ก่อน</p>'}
   <div class="bar" style="margin-top:16px"><button class="btn" data-close>ยกเลิก</button><button class="btn pri" id="tpOk">บันทึก</button></div>`);
   draw();
   if (justApproved) $('#modalBody p.muted').insertAdjacentHTML('afterend', '<p class="warnbox small">เลือกวิชาและห้องที่ครูคนนี้สอน ครูจะเห็นเฉพาะห้องและวิชาเหล่านี้ (ข้ามไปก่อนได้ กำหนดทีหลังได้ที่แท็บสมาชิก ครูจะยังใช้งานไม่ได้จนกว่าจะกำหนด)</p>');
-  /* เลือกวิชาแล้ว ติ๊กห้องของชั้นนั้นให้อัตโนมัติ (แก้ได้) */
-  $('#tpS').onchange = e => {
-    const sj = subs.find(x => x.id === e.target.value), lv = subLevel(sj);
-    if (!lv) return;
-    $$('#tpC input').forEach(x => { x.checked = classLevel(x.value) === lv; });
+  /* เลือกห้องก่อน แล้วช่องวิชาขึ้นเฉพาะวิชาของชั้นนั้น (ไม่รวมที่เพิ่มไปแล้ว) */
+  const fillSubs = () => {
+    const cid = $('#tpC').value, lv = classLevel(cid);
+    let list = lv ? subs.filter(x => subLevel(x) === lv) : [];
+    if (!list.length) list = subs;
+    list = list.filter(x => !pairs.some(p => p.class_id === cid && p.subject_id === x.id));
+    $('#tpS').innerHTML = `<option value="">${list.length ? 'เลือกวิชา' : 'เพิ่มครบทุกวิชาของห้องนี้แล้ว'}</option>` + list.map(x => `<option value="${esc(x.id)}">${esc(subLabel(x))}</option>`).join('');
   };
-  $('#tpS').dispatchEvent(new Event('change'));
-  $('#tPairs').onclick = e => { const b = e.target.closest('[data-rm]'); if (b) { pairs.splice(+b.dataset.rm, 1); draw(); } };
+  $('#tpC').onchange = fillSubs; fillSubs();
+  $('#tPairs').onclick = e => { const b = e.target.closest('[data-rm]'); if (b) { pairs.splice(+b.dataset.rm, 1); draw(); fillSubs(); } };
   $('#tpAdd').onclick = () => {
-    const sj = $('#tpS').value, picked = $$('#tpC input:checked').map(x => x.value);
-    if (!sj || !picked.length) return toast('เลือกวิชาและห้องอย่างน้อย 1 ห้อง');
-    picked.forEach(c => { if (!pairs.some(x => x.class_id === c && x.subject_id === sj)) pairs.push({ class_id: c, subject_id: sj }); });
-    $$('#tpC input').forEach(x => x.checked = false); draw();
+    const c = $('#tpC').value, sj = $('#tpS').value;
+    if (!c || !sj) return toast('เลือกห้องและวิชาก่อน');
+    if (!pairs.some(x => x.class_id === c && x.subject_id === sj)) pairs.push({ class_id: c, subject_id: sj });
+    draw(); fillSubs();
   };
   $('#tpOk').onclick = e => run(e.currentTarget, async () => {
     await api('setTeaching', { teacher_id: tid, pairs });
