@@ -38,6 +38,17 @@ function thDate(d, withTime) {
   return x.toLocaleDateString('th-TH', o) + (withTime ? ' ' + x.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '');
 }
 function toInput(iso) { if (!iso) return ''; const d = new Date(iso); if (isNaN(d)) return ''; const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; }
+/* ช่องวันเวลาของเบราว์เซอร์แสดงตามภาษาเครื่อง (อาจเป็น mm/dd AM/PM) จึงเขียนวันที่แบบไทยกำกับไว้ใต้ช่อง */
+function thLong(v) {
+  const d = new Date(v); if (!v || isNaN(d)) return '';
+  return d.toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' เวลา ' + d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false }) + ' น.';
+}
+function thDates(root) {
+  $$('input[type=datetime-local]', root).forEach(inp => {
+    let n = inp.nextElementSibling; if (!n || !n.classList.contains('thd')) { n = document.createElement('div'); n.className = 'thd small'; inp.after(n); }
+    const up = () => { n.textContent = thLong(inp.value) || 'ยังไม่กำหนด'; }; up(); inp.addEventListener('input', up); inp.addEventListener('change', up);
+  });
+}
 function fromInput(v) { return v ? new Date(v).toISOString() : ''; }
 const truthy = v => v === true || v === 'true' || v === 'TRUE';
 const num = v => { const n = Number(v); return isFinite(n) ? n : 0; };
@@ -59,7 +70,7 @@ function subLevel(x) {
   return '';
 }
 function classLevel(cid) {
-  const n = String(nameOf('classes', cid) || ''), m = /(ม|ป)\.?\s*(\d)/.exec(n);
+  const n = String(((S.D.all_classes || []).find(c => c.id === cid) || byId('classes', cid) || {}).name || ''), m = /(ม|ป)\.?\s*(\d)/.exec(n);
   return m ? (m[1] === 'ม' ? 'm' : 'p') + m[2] : '';
 }
 const lvLabel = l => l ? (l[0] === 'm' ? 'ม.' : 'ป.') + l.slice(1) : 'ไม่ระบุชั้น';
@@ -122,14 +133,14 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal
 async function api(action, payload) {
   if (window.DEMO_BACKEND) {
     net(true);
-    try { await new Promise(r => setTimeout(r, window.DEMO_DELAY || 0)); return await window.DEMO_BACKEND(action, payload); }
+    try { await new Promise(r => setTimeout(r, window.DEMO_DELAY || 0)); return await window.DEMO_BACKEND(action, payload, S.viewAs); }
     finally { net(false); if (window.DEMO_META) applyMeta(window.DEMO_META(), action); }
   }
   const token = window.liff && liff.getIDToken();
   let j;
   net(true);
   try {
-    const r = await fetch(CFG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, payload, token }) });
+    const r = await fetch(CFG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, payload, token, view_as: S.viewAs || undefined }) });
     j = await r.json();
   } catch (e) { throw new Error('เชื่อมต่อไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่'); }
   finally { net(false); }
@@ -246,9 +257,13 @@ async function boot() {
       if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return; }
     }
     bootScreen('กำลังตรวจสอบบัญชี…');
-    const r = await api('me');
-    S.me = r.member; S.line = r.line; S.meta = r;
-        renderWho();
+    if ($('#clsWrap')) $('#clsWrap').remove();
+    let r;
+    try { r = await api('me'); }
+    catch (e) { if (S.viewAs) { setViewAs(null); toast('เปิดมุมมองนั้นไม่ได้ กลับเป็นแอดมินแล้ว'); r = await api('me'); } else throw e; }
+    S.me = r.member; S.line = r.line; S.meta = r; S.viewing = r.viewing || null;
+    drawViewBar();
+    renderWho();
     if (!S.me) return viewRegister();
     if (S.me.role === 'pending') return viewPending();
     if (S.me.role === 'blocked') { main.innerHTML = '<div class="card empty">บัญชีนี้ถูกระงับ ติดต่อแอดมิน</div>'; return; }
@@ -261,15 +276,56 @@ async function boot() {
   }
 }
 function renderWho() {
-  const l = S.line || {}, roleTh = { admin: 'แอดมิน', teacher: 'ครู', student: 'นักเรียน', pending: 'รออนุมัติ' };
+  const l = (S.viewing ? {} : S.line) || {}, roleTh = { admin: 'แอดมิน', teacher: 'ครู', student: 'นักเรียน', pending: 'รออนุมัติ' };
   const h = new Date().getHours(), greet = h < 12 ? 'สวัสดีตอนเช้า' : h < 16 ? 'สวัสดีตอนบ่าย' : 'สวัสดีตอนเย็น';
   const name = (S.me && (S.me.role === 'student' ? (S.me.full_name || '').replace(/^(เด็กชาย|เด็กหญิง|นาย|นางสาว)/, '') : S.me.full_name)) || l.displayName || '';
   $('#hello').textContent = greet + ' · ' + (CFG.SCHOOL_NAME || 'ห้องเรียนออนไลน์');
   $('#appTitle').textContent = name.split(' ')[0] || 'ยินดีต้อนรับ';
   const d = new Date();
   $('#chips').innerHTML = `<span class="chip pink">${esc(d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }))}</span><span class="chip blue">${esc(d.toLocaleDateString('th-TH', { weekday: 'long' }))}</span>` +
-    (S.me ? `<span class="chip green">${esc(roleTh[S.me.role] || '')}</span>` : '');
+    (S.me ? `<span class="chip green">${esc(roleTh[S.me.role] || '')}</span>` : '') +
+    (S.me && S.me.role === 'admin' && !S.viewing ? `<button type="button" class="chip out viewbtn" id="viewBtn">👁 สลับมุมมอง</button>` : '');
+  if ($('#viewBtn')) $('#viewBtn').onclick = viewPicker;
   $('#who').innerHTML = safeUrl(l.pictureUrl) ? `<img src="${esc(l.pictureUrl)}" alt="">` : esc((name.trim()[0]) || '?');
+}
+
+/* ---------- สลับมุมมอง (แอดมินดูเป็นครู/นักเรียน แบบดูอย่างเดียว) ---------- */
+try { S.viewAs = JSON.parse(sessionStorage.getItem('viewAs') || 'null'); } catch (e) { S.viewAs = null; }
+function setViewAs(v) { S.viewAs = v; try { v ? sessionStorage.setItem('viewAs', JSON.stringify(v)) : sessionStorage.removeItem('viewAs'); } catch (e) {} }
+function reboot(msg) { closeModal(); $('#tabs').hidden = true; $('#bnav').hidden = true; bootScreen(msg); (window.APP_BOOT || boot)(); }
+function drawViewBar() {
+  let b = $('#viewBar');
+  if (!S.viewing) { if (b) b.remove(); document.body.classList.remove('viewing'); return; }
+  if (!b) { b = document.createElement('div'); b.id = 'viewBar'; b.className = 'viewbar'; document.body.insertBefore(b, $('header.top')); }
+  const rt = { teacher: 'ครู', admin: 'แอดมิน', student: 'นักเรียน' }[S.viewing.role] || '';
+  b.innerHTML = `<span>👁 กำลังดูในมุมมองของ <b>${esc(S.viewing.name)}</b> (${rt}) · ดูอย่างเดียว บันทึกไม่ได้</span><button type="button" class="btn sm" id="viewExit">กลับเป็นแอดมิน</button>`;
+  document.body.classList.add('viewing');
+  $('#viewExit').onclick = () => { setViewAs(null); reboot('กำลังกลับเป็นแอดมิน…'); };
+}
+function viewPicker() {
+  const D = S.D || {}, teachers = (D.members || []).filter(m => (m.role === 'teacher' || m.role === 'admin') && m.id !== S.me.id);
+  const cls = (D.all_classes || D.classes || []).filter(c => !truthy(c.archived));
+  let type = teachers.length ? 'teacher' : 'student', cid = S.cls || (cls[0] || {}).id || '';
+  const draw = () => {
+    const sts = (D.students || []).filter(x => x.class_id === cid).sort((a, b) => num(a.no) - num(b.no));
+    $('#vwBody').innerHTML = type === 'teacher'
+      ? (teachers.length ? `<label class="f" for="vwM">ครู</label><select id="vwM">${teachers.map(m => `<option value="${esc(m.id)}">${esc(m.full_name || m.display_name)}${m.role === 'admin' ? ' (แอดมิน)' : ''} · สอน ${(D.teaching || []).filter(t => t.teacher_id === m.id).length} คู่</option>`).join('')}</select>` : '<p class="muted">ยังไม่มีครูคนอื่นในระบบ</p>')
+      : `<div class="row"><div><label class="f" for="vwC">ห้อง</label><select id="vwC">${opts(cls, cid)}</select></div>
+         <div><label class="f" for="vwS">นักเรียน</label><select id="vwS">${sts.map(x => `<option value="${esc(x.id)}">${esc(x.no ? x.no + '. ' : '')}${esc(x.full_name)}</option>`).join('')}</select></div></div>${sts.length ? '' : '<p class="muted">ห้องนี้ยังไม่มีนักเรียน</p>'}`;
+    $$('#vwT button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === type));
+    if ($('#vwC')) $('#vwC').onchange = e => { cid = e.target.value; draw(); };
+    $('#vwGo').disabled = type === 'teacher' ? !teachers.length : !sts.length;
+  };
+  modal(`<h2>👁 สลับมุมมอง</h2><p class="muted">ดูหน้าจอแบบที่ครูหรือนักเรียนคนนั้นเห็นจริง เช่น เช็คว่าครูเห็นห้องและวิชาถูกไหม หรือนักเรียนเห็นงานอะไรบ้าง ระหว่างนี้<b>ดูได้อย่างเดียว บันทึกไม่ได้</b></p>
+  <div class="seg" id="vwT" style="margin:8px 0 12px"><button type="button" data-t="teacher">ครู</button><button type="button" data-t="student">นักเรียน</button></div>
+  <div id="vwBody"></div>
+  <div class="bar" style="margin-top:14px"><button class="btn" data-close>ยกเลิก</button><button class="btn pri" id="vwGo">ดูในมุมมองนี้</button></div>`);
+  $('#vwT').onclick = e => { const b = e.target.closest('button'); if (b) { type = b.dataset.t; draw(); } };
+  draw();
+  $('#vwGo').onclick = () => {
+    const v = type === 'teacher' ? { role: 'teacher', id: $('#vwM').value } : { role: 'student', student_id: $('#vwS').value };
+    setViewAs(v); reboot('กำลังเปิดมุมมอง…');
+  };
 }
 
 /* ---------- ลงทะเบียน ---------- */
@@ -322,19 +378,48 @@ function myPairs() {
     .map(t => ({ class_id: t.class_id, subject_id: t.subject_id, label: nameOf('subjects', t.subject_id) + ' · ' + nameOf('classes', t.class_id) }))
     .sort((a, b) => a.label.localeCompare(b.label, 'th'));
 }
+/* ห้องที่เลือกได้ที่หัวจอ: แอดมิน = ทุกห้อง, ครู = ห้องที่สอน */
+function myClasses() { return isAdmin() ? activeClasses() : activeClasses().filter(c => myPairs().some(p => p.class_id === c.id)); }
+/* วิชาที่เลือกได้ในห้องนี้: แอดมิน = ทุกวิชา (วิชาของชั้นนี้ขึ้นก่อน), ครู = วิชาที่สอนห้องนี้ */
+function teachSubs(cid) { return isAdmin() ? S.D.subjects : S.D.subjects.filter(x => myPairs().some(p => p.class_id === cid && p.subject_id === x.id)); }
 function initStates() {
-  const D = S.D, p0 = !isAdmin() ? myPairs()[0] : null;
-  const c0 = p0 ? p0.class_id : (D.classes.find(c => !truthy(c.archived)) || {}).id || '';
-  const s0 = p0 ? p0.subject_id : ((c0 && subjectsFor(c0).main[0]) || D.subjects[0] || {}).id || '';
-  S.att = { class_id: c0, subject_id: s0, date: today(), periods: 1 };
-  S.hist = { class_id: c0, subject_id: s0 }; S.stat = { class_id: c0, subject_id: isAdmin() ? '' : s0 }; S.ppl = { class_id: c0 };
+  const cs = myClasses();
+  let saved = ''; try { saved = localStorage.getItem('cls-' + S.me.id) || ''; } catch (e) {}
+  S.cls = cs.some(c => c.id === saved) ? saved : (cs[0] || {}).id || '';
+  S.att = { class_id: S.cls, subject_id: '', date: today(), periods: 1 };
+  S.hist = { class_id: S.cls, subject_id: '' }; S.stat = { class_id: S.cls, subject_id: '' }; S.ppl = { class_id: S.cls };
+  S.work.subject = '';
+  syncCls();
 }
-/* ตัวเลือกห้อง+วิชา: ครูเลือกทีเดียวจากที่สอน แอดมินเลือกห้องกับวิชาแยกกัน */
+function fixSub(st, allowAll) {
+  if (allowAll && !st.subject_id) return;
+  const subs = teachSubs(st.class_id);
+  if (isAdmin() && st.subject_id && byId('subjects', st.subject_id)) { followSubject(st); return; }
+  if (subs.some(x => x.id === st.subject_id)) return;
+  const cur = byId('subjects', st.subject_id), same = cur && subs.find(x => x.name === cur.name);
+  st.subject_id = (same || (isAdmin() && subjectsFor(st.class_id).main[0]) || subs[0] || {}).id || '';
+}
+function syncCls() {
+  if (!myClasses().some(c => c.id === S.cls)) S.cls = (myClasses()[0] || {}).id || '';
+  [S.att, S.hist].forEach(st => { st.class_id = S.cls; fixSub(st, false); });
+  S.stat.class_id = S.cls; fixSub(S.stat, true);
+  S.ppl.class_id = S.cls;
+  if (S.work.subject && !teachSubs(S.cls).some(x => x.id === S.work.subject)) S.work.subject = '';
+}
+function setCls(cid) { S.cls = cid; try { localStorage.setItem('cls-' + S.me.id, cid); } catch (e) {} syncCls(); }
+function drawClsPick() {
+  let w = $('#clsWrap');
+  if (!w) { w = document.createElement('div'); w.id = 'clsWrap'; w.className = 'clswrap'; $('header.top > div').appendChild(w); }
+  const cs = myClasses();
+  w.innerHTML = cs.length ? `<label class="clspick"><span>ห้อง</span><select id="clsPick" aria-label="เลือกห้อง">${opts(cs, S.cls)}</select></label>` : '';
+  if ($('#clsPick')) $('#clsPick').onchange = e => { setCls(e.target.value); go(S.view === 'grade' ? 'work' : S.view); };
+}
+/* ตัวเลือกวิชา (ห้องเลือกที่หัวจอแล้ว) */
 function pairPicker(st, allSubj) {
-  if (isAdmin()) return `<div><label class="f" for="pkC">ห้อง</label><select id="pkC">${opts(activeClasses(), st.class_id)}</select></div><div><label class="f" for="pkS">วิชา</label><select id="pkS">${subOpts(S.D.subjects, st.subject_id, allSubj ? 'ทุกวิชา' : '', st.class_id)}</select></div>`;
-  const ps = myPairs(), cur = st.class_id + '|' + st.subject_id;
-  const extra = allSubj ? [...new Set(ps.map(x => x.class_id))].filter(c => ps.filter(x => x.class_id === c).length > 1).map(c => ({ v: c + '|', l: 'ทุกวิชาที่สอน · ' + nameOf('classes', c) })) : [];
-  return `<div style="flex-basis:100%"><label class="f" for="pkP">วิชาและห้องที่สอน</label><select id="pkP">${ps.map(x => ({ v: x.class_id + '|' + x.subject_id, l: x.label })).concat(extra).map(o => `<option value="${esc(o.v)}" ${o.v === cur ? 'selected' : ''}>${esc(o.l)}</option>`).join('')}</select></div>`;
+  const subs = teachSubs(st.class_id);
+  const html = isAdmin() ? subOpts(S.D.subjects, st.subject_id, allSubj ? 'ทุกวิชา' : '', st.class_id)
+    : subOpts(subs, st.subject_id, allSubj && subs.length > 1 ? 'ทุกวิชาที่สอน' : '');
+  return `<div><label class="f" for="pkS">วิชา · ${esc(nameOf('classes', st.class_id))}</label><select id="pkS">${html}</select></div>`;
 }
 function bindPair(st, redraw) {
   if ($('#pkC')) $('#pkC').onchange = e => { st.class_id = e.target.value; followSubject(st); redraw(); };
@@ -344,11 +429,13 @@ function bindPair(st, redraw) {
 function moreMenu() {
   const it = [['stat', 'สถานะงาน', 'ตารางส่งงาน + ค้างส่ง', 'blue'], ['ppl', 'ห้องและนักเรียน', 'ห้อง วิชา นำเข้า Excel', 'green']];
   if (S.me.role === 'admin') it.push(['mem', 'สมาชิก', 'ตั้งบทบาทนักเรียน/ครู', 'pink']);
+  if (S.me.role === 'admin' && !S.viewing) it.push(['view', 'สลับมุมมอง', 'ดูหน้าจอแบบที่ครูหรือนักเรียนเห็น', 'purple']);
   modal(`<h2>เมนูเพิ่มเติม</h2><div style="margin-top:14px">${it.map(x => `<button class="tile menu-i" data-go="${x[0]}"><span class="ic" style="background:var(--${x[3]})">${ICON[x[0]] || ICON.more}</span><span><b>${x[1]}</b><br><span class="muted small">${x[2]}</span></span></button>`).join('')}</div><button class="btn" data-close style="width:100%">ปิด</button>`);
-  $$('[data-go]').forEach(b => b.onclick = () => { closeModal(); go(b.dataset.go); });
+  $$('[data-go]').forEach(b => b.onclick = () => { closeModal(); b.dataset.go === 'view' ? viewPicker() : go(b.dataset.go); });
 }
 function go(v) {
   S.view = v;
+  if (S.att && v !== 'mem') { syncCls(); drawClsPick(); }
   $$('#tabs button').forEach(b => b.setAttribute('aria-current', b.dataset.v === v));
   $$('#bnav button').forEach(b => b.setAttribute('aria-current', b.dataset.v === v || (b.dataset.v === 'more' && !!MORE[v]) || (b.dataset.v === 'work' && v === 'grade')));
   ({ att: vAtt, hist: vHist, work: vWork, grade: vGrade, stat: vStat, ppl: vPpl, mem: vMem })[v]();
@@ -529,16 +616,17 @@ function targetStats(a, t) {
 function vWork() {
   if (needSetup()) return;
   const w = S.work, D = S.D;
-  let list = D.assignments.filter(a => !w.subject || a.subject_id === w.subject);
+  const inCls = a => { const ts = D.targets.filter(t => t.assignment_id === a.id); return !ts.length || ts.some(t => t.class_id === S.cls); };
+  let list = D.assignments.filter(a => inCls(a) && (!w.subject || a.subject_id === w.subject));
   const drafts = list.filter(a => a.status !== 'published');
   list = w.tab === 'draft' ? drafts : list.filter(a => a.status === 'published');
   list.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   main.innerHTML = `<div class="bar"><div class="seg" id="wTab"><button data-t="active" aria-pressed="${w.tab === 'active'}">มอบแล้ว</button><button data-t="draft" aria-pressed="${w.tab === 'draft'}">ฉบับร่าง (${drafts.length})</button></div>
-    <span class="tbl-actions"><select id="wSub" style="width:auto;max-width:60vw">${subOpts(D.subjects, w.subject, 'ทุกวิชา')}</select><button class="btn pri" id="wNew">+ สร้างงาน</button></span></div>
+    <span class="tbl-actions"><select id="wSub" style="width:auto;max-width:60vw">${isAdmin() ? subOpts(D.subjects, w.subject, 'ทุกวิชา', S.cls) : subOpts(teachSubs(S.cls), w.subject, 'ทุกวิชา')}</select><button class="btn pri" id="wNew">+ สร้างงาน</button></span></div>
   ${list.length ? list.map(a => {
-    const tg = D.targets.filter(t => t.assignment_id === a.id);
+    const all = D.targets.filter(t => t.assignment_id === a.id), tg = all.filter(t => t.class_id === S.cls), nOther = all.length - tg.length;
     const tot = tg.reduce((s, t) => { const x = targetStats(a, t); s.total += x.total; s.sent += x.sent; s.wait += x.wait; return s; }, { total: 0, sent: 0, wait: 0 });
-    return `<div class="card asg"><div class="hd"><div><h3>${esc(a.title)}</h3><div class="muted small">${esc(nameOf('subjects', a.subject_id))} · ${tg.length} ห้อง${truthy(a.has_score) ? ' · เต็ม ' + esc(a.max_score) + ' คะแนน' : ''}${a.weight !== '' && a.weight != null ? ' · คะแนนเก็บ ' + esc(a.weight) + '%' : ''}</div></div>
+    return `<div class="card asg"><div class="hd"><div><h3>${esc(a.title)}</h3><div class="muted small">${esc(subLabel(byId('subjects', a.subject_id)))}${nOther ? ` · มอบให้ห้องอื่นด้วย ${nOther} ห้อง` : ''}${truthy(a.has_score) ? ' · เต็ม ' + esc(a.max_score) + ' คะแนน' : ''}${a.weight !== '' && a.weight != null ? ' · คะแนนเก็บ ' + esc(a.weight) + '%' : ''}</div></div>
       <span class="tbl-actions">${a.status !== 'published' ? '<span class="chip draft">ร่าง</span>' : ''}<button class="btn sm" data-a="edit" data-id="${esc(a.id)}">แก้ไข</button>${a.status === 'published' ? `<button class="btn sm acc" data-a="grade" data-id="${esc(a.id)}">ตรวจ${tot.wait ? ' (' + tot.wait + ')' : ''}</button>` : ''}</span></div>
       ${a.status === 'published' ? `<div class="small">ส่งแล้ว ${tot.sent}/${tot.total}</div><div class="prog"><i style="width:${tot.total ? tot.sent / tot.total * 100 : 0}%"></i></div>` +
       tg.map(t => { const x = targetStats(a, t); return `<div class="cls"><div><b>${esc(nameOf('classes', t.class_id))}</b> <span class="small">ส่ง ${x.sent}/${x.total}</span>${x.missing ? ` <span class="small" style="color:#c2253c">ค้าง ${x.missing}</span>` : ''}<div class="muted small">กำหนดส่ง ${esc(thDate(t.due_at, true))}${truthy(t.closed) ? ' · ปิดรับแล้ว' : ''}${truthy(t.results_published) ? ' · ประกาศผลแล้ว' : ''}</div></div>
@@ -550,21 +638,22 @@ function vWork() {
   main.onclick = e => {
     const b = e.target.closest('[data-a]'); if (!b || S.view !== 'work') return;
     if (b.dataset.a === 'edit') editAssignment(byId('assignments', b.dataset.id));
-    if (b.dataset.a === 'grade') { S.grade = { aid: b.dataset.id, cls: b.dataset.c || '', sid: '' }; go('grade'); }
+    if (b.dataset.a === 'grade') { S.grade = { aid: b.dataset.id, cls: b.dataset.c || S.cls, sid: '' }; go('grade'); }
     if (b.dataset.a === 'tgt') targetMenu(byId('targets', b.dataset.id));
   };
 }
 function editAssignment(a) {
   const D = S.D, isNew = !a;
   const pairsOk = (c, sj) => isAdmin() || myPairs().some(x => x.class_id === c && x.subject_id === sj);
-  a = a || { subject_id: S.work.subject || (isAdmin() ? (D.subjects[0] || {}).id : (myPairs()[0] || {}).subject_id), title: '', description: '', links: [], files: [], has_score: true, max_score: 10, pass_score: '', weight: '', late_days: 3, allow_resubmit: false };
+  a = a || { subject_id: S.work.subject || S.att.subject_id || (teachSubs(S.cls)[0] || {}).id, title: '', description: '', links: [], files: [], has_score: true, max_score: 10, pass_score: '', weight: '', late_days: 3, allow_resubmit: false };
   const tg = a.id ? D.targets.filter(t => t.assignment_id === a.id) : [];
   const due0 = toInput(new Date(Date.now() + 7 * 86400000).setHours(16, 30, 0, 0));
+  const myT = tg.find(t => t.class_id === S.cls), otherT = tg.filter(t => t.class_id !== S.cls);
   let files = (a.files || []).slice();
   main.onclick = null;
   main.innerHTML = `<div class="bar"><h2>${isNew ? 'สร้างงานใหม่' : 'แก้ไขงาน'}</h2><button class="btn" id="eBack">กลับ</button></div>
   <form class="card" id="eF">
-    <div class="row"><div><label class="f" for="eS">วิชา *</label><select id="eS">${subOpts(D.subjects, a.subject_id)}</select></div></div>
+    <div class="row"><div><label class="f" for="eS">วิชา *</label><select id="eS">${isAdmin() ? subOpts(D.subjects, a.subject_id, '', S.cls) : subOpts(teachSubs(S.cls).concat(isNew || teachSubs(S.cls).some(x => x.id === a.subject_id) ? [] : [byId('subjects', a.subject_id)].filter(Boolean)), a.subject_id)}</select></div></div>
     <label class="f" for="eT" style="margin-top:10px">ชื่องาน *</label><input id="eT" value="${esc(a.title)}" placeholder="เช่น ใบงานที่ 1 เรื่องเศษส่วน" required maxlength="150">
     <label class="f" for="eD" style="margin-top:10px">รายละเอียด / คำสั่งงาน</label><textarea id="eD">${esc(a.description)}</textarea>
     <label class="f" for="eL" style="margin-top:10px">ลิงก์ (บรรทัดละ 1 ลิงก์)</label><textarea id="eL" style="min-height:60px" placeholder="https://">${esc((a.links || []).join('\n'))}</textarea>
@@ -578,18 +667,13 @@ function editAssignment(a) {
     <h3 style="margin:18px 0 8px">การส่ง</h3>
     <div class="row"><div><label class="f" for="eLate">ส่งช้าได้กี่วัน (เกินนี้ = ช้ามาก)</label><input type="number" id="eLate" min="0" value="${esc(a.late_days)}"></div>
     <div><label><input type="checkbox" id="eRe" ${truthy(a.allow_resubmit) ? 'checked' : ''}> ให้นักเรียนแก้/ส่งใหม่ได้หลังครูตรวจ</label></div></div>
-    <h3 style="margin:18px 0 8px">มอบให้ห้อง และกำหนดส่งรายห้อง</h3>
-    <div id="eCls"></div>
+    <h3 style="margin:18px 0 8px">มอบให้ ${esc(nameOf('classes', S.cls))}</h3>
+    <div class="row"><div><label class="f" for="eDue">กำหนดส่ง *</label><input type="datetime-local" id="eDue" value="${esc(myT ? toInput(myT.due_at) : due0)}"></div>
+    <div><label class="f" for="eClose">ปิดรับงาน (ไม่บังคับ)</label><input type="datetime-local" id="eClose" value="${esc(myT ? toInput(myT.close_at) : '')}"></div></div>
+    ${otherT.length ? `<p class="muted small">งานนี้มอบให้ ${esc(otherT.map(t => nameOf('classes', t.class_id)).join(', '))} ด้วย กำหนดส่งของห้องเหล่านั้นไม่เปลี่ยน</p>` : ''}
     <div class="bar" style="margin-top:18px">${isNew ? '<span></span>' : '<button type="button" class="btn danger" id="eDel">ลบงาน</button>'}<span class="tbl-actions"><button type="button" class="btn" id="eDraft">บันทึกฉบับร่าง</button><button class="btn pri" id="ePub">${a.status === 'published' ? 'บันทึก' : 'มอบหมายงาน'}</button></span></div>
   </form>`;
-  const kept = {};
-  const drawCls = () => {
-    $$('#eCls .cls').forEach(r => { kept[r.dataset.c] = { ck: $('.ck', r).checked, due: $('.due', r).value, close: $('.close', r).value }; });
-    const sj = $('#eS').value, list = activeClasses().filter(c => pairsOk(c.id, sj));
-    $('#eCls').innerHTML = list.length ? list.map(c => { const t = tg.find(x => x.class_id === c.id), k = kept[c.id]; return `<div class="cls" data-c="${esc(c.id)}"><label><input type="checkbox" class="ck" ${(k ? k.ck : !!t) ? 'checked' : ''}> <b>${esc(c.name)}</b></label>
-      <div class="row" style="grid-column:1/-1"><div><label class="f">กำหนดส่ง</label><input type="datetime-local" class="due" value="${esc(k ? k.due : t ? toInput(t.due_at) : due0)}"></div><div><label class="f">ปิดรับงาน (ไม่บังคับ)</label><input type="datetime-local" class="close" value="${esc(k ? k.close : t ? toInput(t.close_at) : '')}"></div></div></div>`; }).join('') : '<p class="muted">ยังไม่มีห้องที่คุณสอนวิชานี้</p>';
-  };
-  drawCls(); $('#eS').onchange = drawCls;
+  thDates(main);
   const drawFiles = () => { $('#eFiles').innerHTML = files.map((f, i) => `<span class="f" style="border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:14px">${esc(f.name)} <button type="button" class="btn sm" data-rm="${i}" aria-label="เอาออก">×</button></span>`).join(''); };
   drawFiles();
   $('#eFiles').onclick = e => { const b = e.target.closest('[data-rm]'); if (b) { files.splice(+b.dataset.rm, 1); drawFiles(); } };
@@ -605,12 +689,13 @@ function editAssignment(a) {
   const collect = status => ({
     assignment: { id: a.id, subject_id: $('#eS').value, title: $('#eT').value, description: $('#eD').value, links: $('#eL').value.split(/\s*\n\s*/).filter(Boolean), files,
       has_score: $('#eHas').checked, max_score: $('#eMax').value, pass_score: $('#ePass').value, weight: $('#eW').value, late_days: $('#eLate').value, allow_resubmit: $('#eRe').checked, status },
-    targets: $$('#eCls .cls').filter(r => $('.ck', r).checked).map(r => ({ class_id: r.dataset.c, due_at: fromInput($('.due', r).value), close_at: fromInput($('.close', r).value), closed: (tg.find(x => x.class_id === r.dataset.c) || {}).closed }))
+    targets: otherT.filter(t => pairsOk(t.class_id, $('#eS').value)).map(t => ({ class_id: t.class_id, due_at: t.due_at, close_at: t.close_at, closed: t.closed }))
+      .concat([{ class_id: S.cls, due_at: fromInput($('#eDue').value), close_at: fromInput($('#eClose').value), closed: myT ? myT.closed : false }])
   });
   const save = (btn, status) => run(btn, async () => {
     if (files.some(f => f.data)) busy('กำลังอัปโหลดไฟล์แนบ…', 'อย่าปิดหน้านี้จนกว่าจะเสร็จ');
     const p = collect(status);
-    if (status === 'published' && p.targets.some(t => !t.due_at)) throw new Error('ใส่กำหนดส่งให้ทุกห้องที่เลือก');
+    if (status === 'published' && !$('#eDue').value) throw new Error('ใส่กำหนดส่ง');
     const r = await api('saveAssignment', p);
     S.D.assignments = S.D.assignments.filter(x => x.id !== r.assignment.id).concat(r.assignment);
     S.D.targets = S.D.targets.filter(x => x.assignment_id !== r.assignment.id).concat(r.targets);
@@ -631,6 +716,7 @@ function targetMenu(t) {
   <p><label><input type="checkbox" id="tClosed" ${truthy(t.closed) ? 'checked' : ''}> ปิดรับส่งงานห้องนี้ทันที</label></p>
   <p><label><input type="checkbox" id="tPub" ${truthy(t.results_published) ? 'checked' : ''}> ประกาศผล (นักเรียนห้องนี้เห็นคะแนนและความเห็น)</label></p>
   <div class="bar"><button class="btn" data-close>ยกเลิก</button><button class="btn pri" id="tOk">บันทึก</button></div>`);
+  thDates($('#modalBody'));
   $('#tOk').onclick = e => run(e.currentTarget, async () => {
     const r = await api('updateTarget', { id: t.id, due_at: fromInput($('#tDue').value), close_at: fromInput($('#tCl').value), closed: $('#tClosed').checked, results_published: $('#tPub').checked });
     S.D.targets = S.D.targets.map(x => x.id === r.id ? r : x); closeModal(); toast('บันทึกแล้ว'); go(S.view);
@@ -749,12 +835,12 @@ function vPpl() {
      : `<div class="card"><div class="bar"><h2>ห้องที่ฉันสอน</h2><button class="btn sm acc" id="myT">แก้ไข</button></div><div class="chips">${myPairs().map(x => `<span class="chip out yellow">${esc(x.label)}</span>`).join('') || '<span class="muted">ยังไม่ได้ตั้ง</span>'}</div><p class="muted small">เห็นและจัดการได้เฉพาะห้องและวิชาในรายการนี้</p></div>`}
    <div class="card"><div class="bar"><h2>วิชา</h2><button class="btn sm pri" id="sAdd">+ เพิ่มวิชา</button></div>
      ${D.subjects.length ? `<table><tbody>${subGroups(D.subjects).map(g => (g.label ? `<tr class="grp"><td colspan="2">${esc(g.label)} <span class="muted small">${g.items.length} วิชา</span></td></tr>` : '') + g.items.map(s => `<tr><td><b>${esc(s.name)}</b> <span class="muted small">${esc(s.code)}</span></td><td class="right"><button class="btn sm" data-es="${esc(s.id)}">แก้ไข</button></td></tr>`).join('')).join('')}</tbody></table>` : '<p class="muted">ยังไม่มีวิชา เช่น คณิตศาสตร์ ค21101</p>'}</div></div>
-  <div class="card"><div class="bar"><h2>รายชื่อนักเรียน</h2><span class="tbl-actions"><select id="pC" style="width:auto">${opts(activeClasses(), p.class_id)}</select>
+  <div class="card"><div class="bar"><h2>รายชื่อนักเรียน ${esc(nameOf('classes', p.class_id))}</h2><span class="tbl-actions">
     <button class="btn sm" id="stLink">ลิงก์ไลน์กลุ่ม</button><button class="btn sm" id="stAdd">+ เพิ่มคน</button><button class="btn sm acc" id="stImp">นำเข้าจาก Excel</button></span></div>
     ${st.length ? `<table class="stack"><thead><tr><th>เลขที่</th><th>รหัส</th><th>ชื่อ-สกุล</th><th>ชื่อเล่น</th><th>LINE</th><th></th></tr></thead><tbody>
     ${st.map(s => `<tr><td>${esc(s.no)}</td><td>${esc(s.id)}</td><td>${esc(s.full_name)}</td><td>${esc(s.nickname)}</td><td>${s.has_line ? '<span class="cell c-present">ผูกแล้ว</span>' : '<span class="muted small">ยังไม่ผูก</span>'}</td><td class="right"><button class="btn sm" data-est="${esc(s.id)}">แก้ไข</button></td></tr>`).join('')}</tbody></table>
     <p class="muted small">นักเรียนผูก LINE เองตอนเปิดลิงก์ครั้งแรกโดยกรอกรหัสนักเรียน · ${st.filter(s => s.has_line).length}/${st.length} คนผูกแล้ว</p>` : '<p class="muted">ยังไม่มีนักเรียนในห้องนี้ นำเข้าจาก Excel ได้เลย</p>'}</div>`;
-  $('#pC').onchange = e => { p.class_id = e.target.value; vPpl(); };
+  if ($('#pC')) $('#pC').onchange = e => { setCls(e.target.value); go('ppl'); };
   if ($('#cAdd')) $('#cAdd').onclick = () => editClass({});
   if ($('#myT')) $('#myT').onclick = () => teachingEditor(S.me.id);
   if ($('#stLink')) $('#stLink').onclick = () => p.class_id ? classLink(p.class_id) : toast('ยังไม่มีห้อง');
@@ -772,8 +858,8 @@ function vPpl() {
     modal(`<h2>${c.id ? 'แก้ไขห้อง' : 'เพิ่มห้อง'}</h2><div class="row"><div><label class="f" for="cN">ชื่อห้อง</label><input id="cN" value="${esc(c.name || '')}" placeholder="ม.1/1"></div><div><label class="f" for="cT">ภาคเรียน</label><input id="cT" value="${esc(c.term || '')}" placeholder="2/2569"></div></div>
     ${c.id ? `<p><label><input type="checkbox" id="cA" ${truthy(c.archived) ? 'checked' : ''}> ปิดห้อง (ซ่อนจากรายการ)</label></p>` : ''}
     <div class="bar" style="margin-top:14px">${c.id && admin ? '<button class="btn danger" id="cDel">ลบ</button>' : '<span></span>'}<span class="tbl-actions"><button class="btn" data-close>ยกเลิก</button><button class="btn pri" id="cOk">บันทึก</button></span></div>`);
-    $('#cOk').onclick = e => run(e.currentTarget, async () => { const r = await api('saveClass', { id: c.id, name: $('#cN').value, term: $('#cT').value, archived: $('#cA') ? $('#cA').checked : false }); await reload(); if (!p.class_id) p.class_id = r.id; closeModal(); vPpl(); }, 'กำลังบันทึก…');
-    if ($('#cDel')) $('#cDel').onclick = e => run(e.currentTarget, async () => { await api('deleteClass', { id: c.id }); S.D.classes = S.D.classes.filter(x => x.id !== c.id); closeModal(); vPpl(); }, 'กำลังลบ…');
+    $('#cOk').onclick = e => run(e.currentTarget, async () => { const r = await api('saveClass', { id: c.id, name: $('#cN').value, term: $('#cT').value, archived: $('#cA') ? $('#cA').checked : false }); await reload(); if (!S.cls) setCls(r.id); closeModal(); go('ppl'); }, 'กำลังบันทึก…');
+    if ($('#cDel')) $('#cDel').onclick = e => run(e.currentTarget, async () => { await api('deleteClass', { id: c.id }); S.D.classes = S.D.classes.filter(x => x.id !== c.id); closeModal(); go('ppl'); }, 'กำลังลบ…');
   }
   function editSubject(s) {
     modal(`<h2>${s.id ? 'แก้ไขวิชา' : 'เพิ่มวิชา'}</h2><div class="row"><div><label class="f" for="sN">ชื่อวิชา</label><input id="sN" value="${esc(s.name || '')}" placeholder="คณิตศาสตร์"></div><div><label class="f" for="sCd">รหัสวิชา</label><input id="sCd" value="${esc(s.code || '')}" placeholder="ค21101"></div></div>
@@ -848,12 +934,21 @@ function vMem() {
   main.innerHTML = `<div class="card"><h2>สมาชิกที่เข้าผ่าน LINE</h2><p class="muted small">ทุกคนในไลน์กลุ่มที่เปิดลิงก์จะมาอยู่ที่นี่ ตั้งบทบาทได้ว่าเป็นนักเรียนหรือครู ครูที่ใส่รหัสครูถูกจะได้บทบาทครูทันที (ตั้งรหัสครูใน Script Properties ชื่อ TEACHER_CODE)</p>
   <table class="stack"><thead><tr><th>LINE</th><th>ชื่อ</th><th>บทบาท</th><th>รหัสนักเรียน</th><th></th></tr></thead><tbody>
   ${ms.map(m => `<tr data-m="${esc(m.id)}"><td>${esc(m.display_name)}</td><td>${esc(m.full_name)}</td><td><select class="rl" style="min-width:120px">${Object.keys(RL).map(k => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${RL[k]}</option>`).join('')}</select></td>
-    <td><input class="sid" value="${esc(m.student_id)}" placeholder="ถ้าเป็นนักเรียน" style="min-width:110px"></td><td class="right"><span class="tbl-actions">${m.role === 'teacher' || m.role === 'admin' ? `<button class="btn sm" data-tt="${esc(m.id)}">ตารางสอน (${S.D.teaching.filter(t => t.teacher_id === m.id).length})</button>` : ''}<button class="btn sm pri" data-save>บันทึก</button></span></td></tr>`).join('')}</tbody></table></div>`;
+    <td><input class="sid" value="${esc(m.student_id)}" placeholder="ถ้าเป็นนักเรียน" style="min-width:110px"></td><td class="right"><span class="tbl-actions">${m.role === 'pending' ? `<button class="btn sm acc" data-ok="${esc(m.id)}">อนุมัติเป็นครู</button>` : ''}${m.role === 'teacher' || m.role === 'admin' ? `<button class="btn sm${S.D.teaching.some(t => t.teacher_id === m.id) ? '' : ' acc'}" data-tt="${esc(m.id)}">ตารางสอน (${S.D.teaching.filter(t => t.teacher_id === m.id).length})</button>` : ''}<button class="btn sm pri" data-save>บันทึก</button></span></td></tr>`).join('')}</tbody></table></div>`;
   $$('[data-tt]').forEach(b => b.onclick = () => teachingEditor(b.dataset.tt));
   $$('[data-save]').forEach(b => b.onclick = () => {
     const tr = b.closest('tr');
-    run(b, async () => { const r = await api('setRole', { id: tr.dataset.m, role: $('.rl', tr).value, student_id: $('.sid', tr).value }); S.D.members = S.D.members.map(x => x.id === r.id ? r : x); await reload(); toast('บันทึกบทบาทแล้ว'); }, 'กำลังบันทึก…');
+    const before = (S.D.members.find(x => x.id === tr.dataset.m) || {}).role;
+    run(b, async () => {
+      const r = await api('setRole', { id: tr.dataset.m, role: $('.rl', tr).value, student_id: $('.sid', tr).value });
+      await reload(); toast('บันทึกบทบาทแล้ว');
+      if ((r.role === 'teacher' || r.role === 'admin') && before !== r.role && !S.D.teaching.some(t => t.teacher_id === r.id)) teachingEditor(r.id, true); else vMem();
+    }, 'กำลังบันทึก…');
   });
+  $$('[data-ok]').forEach(b => b.onclick = () => run(b, async () => {
+    const r = await api('setRole', { id: b.dataset.ok, role: 'teacher', student_id: '' });
+    await reload(); toast('อนุมัติแล้ว ตั้งวิชาและห้องที่สอนต่อได้เลย'); teachingEditor(r.id, true);
+  }, 'กำลังอนุมัติ…'));
   if (isAdmin()) { main.insertAdjacentHTML('beforeend', '<div class="card testcard" id="testCard"></div>'); drawTestCard(); }
 }
 
@@ -919,8 +1014,8 @@ function endDone(r) {
 }
 
 /* ---------- ตารางสอน (ห้อง + วิชา) ---------- */
-function teachingEditor(tid) {
-  const who = tid === S.me.id ? 'ห้องที่ฉันสอน' : 'ตารางสอนของ ' + ((S.D.members.find(m => m.id === tid) || {}).full_name || '');
+function teachingEditor(tid, justApproved) {
+  const who = (justApproved ? '✅ อนุมัติแล้ว · ' : '') + (tid === S.me.id ? 'ห้องที่ฉันสอน' : 'ตารางสอนของ ' + ((S.D.members.find(m => m.id === tid) || {}).full_name || ''));
   let pairs = S.D.teaching.filter(t => t.teacher_id === tid).map(t => ({ class_id: t.class_id, subject_id: t.subject_id }));
   const cls = S.D.all_classes.filter(c => !truthy(c.archived)), subs = S.D.all_subjects;
   const nm = (l, id) => (l.find(x => x.id === id) || {}).name || '-';
@@ -935,6 +1030,14 @@ function teachingEditor(tid) {
   ${subs.length ? '' : '<p class="muted small">ยังไม่มีวิชาในระบบ ให้แอดมินหรือครูเพิ่มวิชาในหน้า "ห้องและนักเรียน" ก่อน</p>'}
   <div class="bar" style="margin-top:16px"><button class="btn" data-close>ยกเลิก</button><button class="btn pri" id="tpOk">บันทึก</button></div>`);
   draw();
+  if (justApproved) $('#modalBody p.muted').insertAdjacentHTML('afterend', '<p class="warnbox small">เลือกวิชาและห้องที่ครูคนนี้สอน ครูจะเห็นเฉพาะห้องและวิชาเหล่านี้ (ข้ามไปก่อนได้ ครูตั้งเองทีหลังได้)</p>');
+  /* เลือกวิชาแล้ว ติ๊กห้องของชั้นนั้นให้อัตโนมัติ (แก้ได้) */
+  $('#tpS').onchange = e => {
+    const sj = subs.find(x => x.id === e.target.value), lv = subLevel(sj);
+    if (!lv) return;
+    $$('#tpC input').forEach(x => { x.checked = classLevel(x.value) === lv; });
+  };
+  $('#tpS').dispatchEvent(new Event('change'));
   $('#tPairs').onclick = e => { const b = e.target.closest('[data-rm]'); if (b) { pairs.splice(+b.dataset.rm, 1); draw(); } };
   $('#tpAdd').onclick = () => {
     const sj = $('#tpS').value, picked = $$('#tpC input:checked').map(x => x.value);
