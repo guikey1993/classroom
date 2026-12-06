@@ -285,9 +285,10 @@ async function boot() {
 function renderWho() {
   const l = (S.viewing ? {} : S.line) || {}, roleTh = { admin: 'แอดมิน', teacher: 'ครู', student: 'นักเรียน', pending: 'รออนุมัติ' };
   const h = new Date().getHours(), greet = h < 12 ? 'สวัสดีตอนเช้า' : h < 16 ? 'สวัสดีตอนบ่าย' : 'สวัสดีตอนเย็น';
-  const name = (S.me && (S.me.role === 'student' ? (S.me.full_name || '').replace(/^(เด็กชาย|เด็กหญิง|นาย|นางสาว)/, '') : S.me.full_name)) || l.displayName || '';
+  const fn = String((S.me && S.me.full_name) || '').trim().split(/\s+/);
+  const name = (S.me && S.me.full_name ? (S.me.role === 'student' ? firstName(S.me) : (/^(สามเณร|พระมหา|พระ|นาย|นางสาว|นาง|ครู)$/.test(fn[0]) && fn[1] ? fn[0] + ' ' + fn[1] : fn[0])) : '') || l.displayName || '';
   $('#hello').textContent = greet + ' · ' + (CFG.SCHOOL_NAME || 'ห้องเรียนออนไลน์');
-  $('#appTitle').textContent = name.split(' ')[0] || 'ยินดีต้อนรับ';
+  $('#appTitle').textContent = name || 'ยินดีต้อนรับ';
   const d = new Date();
   $('#chips').innerHTML = `<span class="chip pink">${esc(d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }))}</span><span class="chip blue">${esc(d.toLocaleDateString('th-TH', { weekday: 'long' }))}</span>` +
     (S.me ? `<span class="chip green">${esc(roleTh[S.me.role] || '')}</span>` : '') +
