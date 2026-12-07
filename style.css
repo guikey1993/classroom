@@ -238,3 +238,5 @@ body.testing .top{padding-top:38px}
   .mbl .rl,.mbl .sid{min-width:0;width:100%}
   .mbl .t-act .tbl-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-start}
 }
+.memgrp h2 .chip{font-size:14px;vertical-align:3px;margin-left:6px}
+@media(min-width:701px){.memgrp .mbl{table-layout:fixed;width:100%}.memgrp .mbl th:nth-child(1){width:24%}.memgrp .mbl th:nth-child(2){width:15%}.memgrp .mbl th:nth-child(3){width:16%}.memgrp .mbl th:nth-child(4){width:20%}.memgrp .mbl .rl,.memgrp .mbl .sid{min-width:0;width:100%}}

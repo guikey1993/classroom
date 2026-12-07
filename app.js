@@ -1075,10 +1075,24 @@ function vMem() {
   const ms = S.D.members.slice().sort((a, b) => (a.role === 'pending' ? -1 : 0) - (b.role === 'pending' ? -1 : 0) || String(a.created_at).localeCompare(String(b.created_at)));
   const RL = { pending: 'รออนุมัติ', student: 'นักเรียน', teacher: 'ครู', admin: 'แอดมิน', blocked: 'ระงับ' };
   main.onclick = null;
-  main.innerHTML = `<div class="card"><h2>สมาชิกที่เข้าผ่าน LINE</h2><p class="muted small">ทุกคนในไลน์กลุ่มที่เปิดลิงก์จะมาอยู่ที่นี่ ตั้งบทบาทได้ว่าเป็นนักเรียนหรือครู ครูที่ลงทะเบียนใหม่จะขึ้นเป็น "รออนุมัติ" กด "อนุมัติเป็นครู" แล้วกำหนดวิชาและห้องที่สอน</p>
-  <table class="mbl"><thead><tr><th>ชื่อ</th><th>LINE</th><th>บทบาท</th><th>รหัสนักเรียน</th><th></th></tr></thead><tbody>
-  ${ms.map(m => `<tr data-m="${esc(m.id)}"><td class="t-fn"><b>${esc(m.full_name || '-')}</b></td><td class="t-dn muted small">LINE: ${esc(m.display_name)}</td><td class="t-rl"><select class="rl" aria-label="บทบาท">${Object.keys(RL).map(k => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${RL[k]}</option>`).join('')}</select></td>
-    <td class="t-sid"><input class="sid" value="${esc(m.student_id)}" placeholder="รหัสนักเรียน" aria-label="รหัสนักเรียน"></td><td class="t-act right"><span class="tbl-actions">${m.role === 'pending' ? `<button class="btn sm acc" data-ok="${esc(m.id)}">อนุมัติเป็นครู</button>` : ''}${m.role === 'teacher' || m.role === 'admin' ? `<button class="btn sm${S.D.teaching.some(t => t.teacher_id === m.id) ? '' : ' acc'}" data-tt="${esc(m.id)}">ตารางสอน (${S.D.teaching.filter(t => t.teacher_id === m.id).length})</button>` : ''}<button class="btn sm pri" data-save>บันทึก</button></span></td></tr>`).join('')}</tbody></table></div>`;
+  const row = m => `<tr data-m="${esc(m.id)}"><td class="t-fn"><b>${esc(m.full_name || '-')}</b></td><td class="t-dn muted small">LINE: ${esc(m.display_name)}</td><td class="t-rl"><select class="rl" aria-label="บทบาท">${Object.keys(RL).map(k => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${RL[k]}</option>`).join('')}</select></td>
+    <td class="t-sid"><input class="sid" value="${esc(m.student_id)}" placeholder="รหัสนักเรียน" aria-label="รหัสนักเรียน"></td><td class="t-act right"><span class="tbl-actions">${m.role === 'pending' ? `<button class="btn sm acc" data-ok="${esc(m.id)}">อนุมัติเป็นครู</button>` : ''}${m.role === 'teacher' || m.role === 'admin' ? `<button class="btn sm${S.D.teaching.some(t => t.teacher_id === m.id) ? '' : ' acc'}" data-tt="${esc(m.id)}">ตารางสอน (${S.D.teaching.filter(t => t.teacher_id === m.id).length})</button>` : ''}<button class="btn sm pri" data-save>บันทึก</button></span></td></tr>`;
+  const head = '<table class="mbl"><thead><tr><th>ชื่อ</th><th>LINE</th><th>บทบาท</th><th>รหัสนักเรียน</th><th></th></tr></thead><tbody>';
+  const allSt = S.D.students || [], clsOf = m => { const st = allSt.find(x => String(x.id) === String(m.student_id)); return st ? st.class_id : ''; };
+  const pend = ms.filter(m => m.role === 'pending'), tea = ms.filter(m => m.role === 'teacher' || m.role === 'admin'),
+    stu = ms.filter(m => m.role === 'student'), blk = ms.filter(m => m.role === 'blocked');
+  const cls = (S.D.all_classes || S.D.classes || []).filter(c => !truthy(c.archived));
+  if (S.memCls === undefined) S.memCls = '';
+  const stuShown = stu.filter(m => !S.memCls || (S.memCls === '-' ? !clsOf(m) : clsOf(m) === S.memCls))
+    .sort((x, y) => { const a1 = allSt.find(z => String(z.id) === String(x.student_id)) || {}, b1 = allSt.find(z => String(z.id) === String(y.student_id)) || {}; return String(a1.class_id || '~').localeCompare(String(b1.class_id || '~')) || num(a1.no) - num(b1.no); });
+  const group = (title, chip, list, extra, empty) => `<div class="card memgrp"><div class="bar"><h2>${title} <span class="chip ${chip}">${list.length}</span></h2>${extra || ''}</div>
+    ${list.length ? head + list.map(row).join('') + '</tbody></table>' : `<p class="muted">${empty}</p>`}</div>`;
+  main.innerHTML = `<div class="card"><h2>สมาชิกที่เข้าผ่าน LINE</h2><p class="muted small">ทุกคนในไลน์กลุ่มที่เปิดลิงก์จะมาอยู่ที่นี่ ตั้งบทบาทได้ว่าเป็นนักเรียนหรือครู ครูที่ลงทะเบียนใหม่จะขึ้นเป็น "รออนุมัติ" กด "อนุมัติเป็นครู" แล้วกำหนดวิชาและห้องที่สอน</p></div>
+  ${pend.length ? group('รออนุมัติ', 'pink', pend, '', '') : ''}
+  ${group('ครูและแอดมิน', 'yellow', tea, '', 'ยังไม่มีครู')}
+  ${group('นักเรียน', 'green', stuShown, `<select id="memCls" aria-label="กรองตามห้อง" style="width:auto;max-width:55vw"><option value="">ทุกห้อง (${stu.length})</option>${cls.map(c => `<option value="${esc(c.id)}" ${S.memCls === c.id ? 'selected' : ''}>${esc(c.name)} (${stu.filter(m => clsOf(m) === c.id).length})</option>`).join('')}${stu.some(m => !clsOf(m)) ? `<option value="-" ${S.memCls === '-' ? 'selected' : ''}>ไม่พบห้อง (${stu.filter(m => !clsOf(m)).length})</option>` : ''}</select>`, S.memCls ? 'ไม่มีนักเรียนในห้องนี้ที่ผูก LINE แล้ว' : 'ยังไม่มีนักเรียนลงทะเบียน')}
+  ${blk.length ? group('ระงับการใช้งาน', 'out', blk, '', '') : ''}`;
+  $('#memCls').onchange = e => { S.memCls = e.target.value; vMem(); };
   $$('[data-tt]').forEach(b => b.onclick = () => teachingEditor(b.dataset.tt));
   $$('[data-save]').forEach(b => b.onclick = () => {
     const tr = b.closest('tr');
