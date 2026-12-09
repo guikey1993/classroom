@@ -76,6 +76,31 @@ function classLevel(cid) {
 }
 const lvLabel = l => l ? (l[0] === 'm' ? 'ม.' : 'ป.') + l.slice(1) : 'ไม่ระบุชั้น';
 /* ชื่อเล่นในตาราง: ตัดคำนำหน้าและนามสกุล เหลือชื่อจริง (ตารางแคบบนมือถือ) */
+/* ชื่อสั้นของครู: ชื่อเล่น -> "ครูโอ๋" (พระ/สามเณร/ครู ใช้ตามที่กรอก), ไม่มีชื่อเล่นใช้ชื่อจริงแบบย่อ */
+function teaName(m) {
+  m = m || {};
+  const nk = String(m.nickname || '').trim();
+  if (nk) return /^(ครู|พระ|สามเณร|หลวง|อาจารย์|ผอ)/.test(nk) ? nk : 'ครู' + nk;
+  const fn = String(m.full_name || '').trim().split(/\s+/);
+  return (/^(สามเณร|พระมหา|พระ|นาย|นางสาว|นาง|ครู)$/.test(fn[0]) && fn[1] ? fn[0] + ' ' + fn[1] : fn[0]) || m.display_name || '';
+}
+function nameEditor(m) {
+  const self = m.id === S.me.id;
+  modal(`<h2>${self ? 'แก้ชื่อของฉัน' : 'แก้ชื่อครู'}</h2>
+    <label class="f" for="neF">ชื่อ-สกุล</label><input id="neF" value="${esc(m.full_name || '')}" maxlength="120" placeholder="เช่น นางสาวจันทร์จิรา เบ็ญจวรรณ">
+    <label class="f" for="neN" style="margin-top:10px">ชื่อเล่น</label><input id="neN" value="${esc(m.nickname || '')}" maxlength="40" placeholder="เช่น โอ๋ (ไม่ต้องพิมพ์คำว่าครู)">
+    <p class="muted small" id="neP" style="margin:8px 0 0"></p>
+    <div class="bar" style="margin-top:14px"><button class="btn" data-close>ยกเลิก</button><button class="btn pri" id="neOk">บันทึก</button></div>`);
+  const prev = () => { $('#neP').textContent = 'ชื่อที่แสดงในเว็บและบอท: ' + (teaName({ full_name: $('#neF').value, nickname: $('#neN').value.replace(/^ครู\s*/, '') }) || '-'); };
+  $('#neF').oninput = prev; $('#neN').oninput = prev; prev();
+  $('#neOk').onclick = e => run(e.currentTarget, async () => {
+    const r = await api('saveName', { id: m.id, full_name: $('#neF').value, nickname: $('#neN').value });
+    if (self) { S.me = Object.assign({}, S.me, r); renderWho(); }
+    if (S.D && S.D.members) { const i = S.D.members.findIndex(x => x.id === r.id); if (i >= 0) S.D.members[i] = r; }
+    closeModal(); toast('บันทึกชื่อแล้ว');
+    if (S.view === 'mem' && $('.memgrp')) vMem();
+  }, 'กำลังบันทึก…');
+}
 function firstName(st) {
   const t = String(st.full_name || '').trim().replace(/^(สามเณร|พระมหา|พระ|เด็กชาย|เด็กหญิง|ด\.ช\.|ด\.ญ\.|นางสาว|นาย|นาง|น\.ส\.)\s*/, '').split(/\s+/)[0];
   return t || st.full_name || '';
@@ -285,10 +310,11 @@ async function boot() {
 function renderWho() {
   const l = (S.viewing ? {} : S.line) || {}, roleTh = { admin: 'แอดมิน', teacher: 'ครู', student: 'นักเรียน', pending: 'รออนุมัติ' };
   const h = new Date().getHours(), greet = h < 12 ? 'สวัสดีตอนเช้า' : h < 16 ? 'สวัสดีตอนบ่าย' : 'สวัสดีตอนเย็น';
-  const fn = String((S.me && S.me.full_name) || '').trim().split(/\s+/);
-  const name = (S.me && S.me.full_name ? (S.me.role === 'student' ? firstName(S.me) : (/^(สามเณร|พระมหา|พระ|นาย|นางสาว|นาง|ครู)$/.test(fn[0]) && fn[1] ? fn[0] + ' ' + fn[1] : fn[0])) : '') || l.displayName || '';
+  const name = (S.me && S.me.full_name ? (S.me.role === 'student' ? firstName(S.me) : teaName(S.me)) : '') || l.displayName || '';
   $('#hello').textContent = greet + ' · ' + (CFG.SCHOOL_NAME || 'ห้องเรียนออนไลน์');
-  $('#appTitle').textContent = name || 'ยินดีต้อนรับ';
+  const canEdit = S.me && !S.viewing && (S.me.role === 'teacher' || S.me.role === 'admin');
+  $('#appTitle').innerHTML = esc(name || 'ยินดีต้อนรับ') + (canEdit ? ' <button type="button" class="editname" id="editName" aria-label="แก้ชื่อของฉัน">✏️</button>' : '');
+  if ($('#editName')) $('#editName').onclick = () => nameEditor(S.me);
   const d = new Date();
   $('#chips').innerHTML = `<span class="chip pink">${esc(d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }))}</span><span class="chip blue">${esc(d.toLocaleDateString('th-TH', { weekday: 'long' }))}</span>` +
     (S.me ? `<span class="chip green">${esc(roleTh[S.me.role] || '')}</span>` : '') +
@@ -317,7 +343,7 @@ function viewPicker() {
   const draw = () => {
     const sts = (D.students || []).filter(x => x.class_id === cid).sort((a, b) => num(a.no) - num(b.no));
     $('#vwBody').innerHTML = type === 'teacher'
-      ? (teachers.length ? `<label class="f" for="vwM">ครู</label><select id="vwM">${teachers.map(m => `<option value="${esc(m.id)}">${esc(m.full_name || m.display_name)}${m.role === 'admin' ? ' (แอดมิน)' : ''} · สอน ${(D.teaching || []).filter(t => t.teacher_id === m.id).length} คู่</option>`).join('')}</select>` : '<p class="muted">ยังไม่มีครูคนอื่นในระบบ</p>')
+      ? (teachers.length ? `<label class="f" for="vwM">ครู</label><select id="vwM">${teachers.map(m => `<option value="${esc(m.id)}">${esc(m.full_name || m.display_name)}${m.nickname ? ' (' + esc(teaName(m)) + ')' : ''}${m.role === 'admin' ? ' (แอดมิน)' : ''} · สอน ${(D.teaching || []).filter(t => t.teacher_id === m.id).length} คู่</option>`).join('')}</select>` : '<p class="muted">ยังไม่มีครูคนอื่นในระบบ</p>')
       : `<div class="row"><div><label class="f" for="vwC">ห้อง</label><select id="vwC">${opts(cls, cid)}</select></div>
          <div><label class="f" for="vwS">นักเรียน</label><select id="vwS">${sts.map(x => `<option value="${esc(x.id)}">${esc(x.no ? x.no + '. ' : '')}${esc(x.full_name)}</option>`).join('')}</select></div></div>${sts.length ? '' : '<p class="muted">ห้องนี้ยังไม่มีนักเรียน</p>'}`;
     $$('#vwT button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === type));
@@ -347,11 +373,12 @@ function viewRegister() {
       <label class="f" for="rPin" style="margin-top:10px">รหัสยืนยัน (PIN) ถ้าครูแจ้งไว้</label><input id="rPin" inputmode="numeric" autocomplete="off">
       <button class="btn acc" style="margin-top:14px;width:100%">ยืนยันเป็นนักเรียน</button></form>
     <form class="card" id="fTea"><h2>ฉันเป็นครู</h2><p class="muted small">${first ? 'ยังไม่มีแอดมิน ครูคนแรกที่ลงทะเบียนจะเป็นแอดมินของระบบ' : 'ลงทะเบียนแล้วรอแอดมินอนุมัติ แอดมินจะกำหนดวิชาและห้องที่สอนให้'}</p>
-      <label class="f" for="rName">ชื่อ-สกุล</label><input id="rName" required>
+      <label class="f" for="rName">ชื่อ-สกุล</label><input id="rName" required placeholder="เช่น นางสาวจันทร์จิรา เบ็ญจวรรณ">
+      <label class="f" for="rNick" style="margin-top:10px">ชื่อเล่น</label><input id="rNick" maxlength="40" placeholder="เช่น โอ๋ (ไม่ต้องพิมพ์คำว่าครู)">
       <button class="btn" style="margin-top:14px;width:100%">ยืนยันเป็นครู</button></form>
   </div>`;
   $('#fStu').onsubmit = e => { e.preventDefault(); run(sb(e), () => api('register', { role: 'student', student_id: $('#rSid').value, pin: $('#rPin').value, class_hint: hintCls ? hint : '' }), 'กำลังลงทะเบียน…').then(boot); };
-  $('#fTea').onsubmit = e => { e.preventDefault(); run(sb(e), () => api('register', { role: 'teacher', full_name: $('#rName').value, }), 'กำลังลงทะเบียน…').then(boot); };
+  $('#fTea').onsubmit = e => { e.preventDefault(); run(sb(e), () => api('register', { role: 'teacher', full_name: $('#rName').value, nickname: $('#rNick').value }), 'กำลังลงทะเบียน…').then(boot); };
 }
 function viewPending() {
   main.innerHTML = `<div class="card"><h2>รอแอดมินอนุมัติ</h2><p class="muted">ลงทะเบียนแล้ว แอดมินจะตั้งบทบาทให้คุณ เมื่ออนุมัติแล้วกดปุ่มด้านล่าง</p><button class="btn pri" id="again">ตรวจสอบอีกครั้ง</button></div>`;
@@ -1075,7 +1102,7 @@ function vMem() {
   const ms = S.D.members.slice().sort((a, b) => (a.role === 'pending' ? -1 : 0) - (b.role === 'pending' ? -1 : 0) || String(a.created_at).localeCompare(String(b.created_at)));
   const RL = { pending: 'รออนุมัติ', student: 'นักเรียน', teacher: 'ครู', admin: 'แอดมิน', blocked: 'ระงับ' };
   main.onclick = null;
-  const row = m => `<tr data-m="${esc(m.id)}"><td class="t-fn"><b>${esc(m.full_name || '-')}</b></td><td class="t-dn muted small">LINE: ${esc(m.display_name)}</td><td class="t-rl"><select class="rl" aria-label="บทบาท">${Object.keys(RL).map(k => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${RL[k]}</option>`).join('')}</select></td>
+  const row = m => `<tr data-m="${esc(m.id)}"><td class="t-fn"><b>${esc(m.full_name || '-')}</b>${m.role !== 'student' && m.nickname ? ` <span class="muted small">(${esc(teaName(m))})</span>` : ''}${m.role !== 'student' ? ` <button type="button" class="editname" data-en="${esc(m.id)}" aria-label="แก้ชื่อ">✏️</button>` : ''}</td><td class="t-dn muted small">LINE: ${esc(m.display_name)}</td><td class="t-rl"><select class="rl" aria-label="บทบาท">${Object.keys(RL).map(k => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${RL[k]}</option>`).join('')}</select></td>
     <td class="t-sid"><input class="sid" value="${esc(m.student_id)}" placeholder="รหัสนักเรียน" aria-label="รหัสนักเรียน"></td><td class="t-act right"><span class="tbl-actions">${m.role === 'pending' ? `<button class="btn sm acc" data-ok="${esc(m.id)}">อนุมัติเป็นครู</button>` : ''}${m.role === 'teacher' || m.role === 'admin' ? `<button class="btn sm${S.D.teaching.some(t => t.teacher_id === m.id) ? '' : ' acc'}" data-tt="${esc(m.id)}">ตารางสอน (${S.D.teaching.filter(t => t.teacher_id === m.id).length})</button>` : ''}<button class="btn sm pri" data-save>บันทึก</button></span></td></tr>`;
   const head = '<table class="mbl"><thead><tr><th>ชื่อ</th><th>LINE</th><th>บทบาท</th><th>รหัสนักเรียน</th><th></th></tr></thead><tbody>';
   const allSt = S.D.students || [], clsOf = m => { const st = allSt.find(x => String(x.id) === String(m.student_id)); return st ? st.class_id : ''; };
@@ -1094,6 +1121,7 @@ function vMem() {
   ${blk.length ? group('ระงับการใช้งาน', 'out', blk, '', '') : ''}`;
   $('#memCls').onchange = e => { S.memCls = e.target.value; vMem(); };
   $$('[data-tt]').forEach(b => b.onclick = () => teachingEditor(b.dataset.tt));
+  $$('[data-en]').forEach(b => b.onclick = () => nameEditor(S.D.members.find(x => x.id === b.dataset.en)));
   $$('[data-save]').forEach(b => b.onclick = () => {
     const tr = b.closest('tr');
     const before = (S.D.members.find(x => x.id === tr.dataset.m) || {}).role;

@@ -240,3 +240,7 @@ body.testing .top{padding-top:38px}
 }
 .memgrp h2 .chip{font-size:14px;vertical-align:3px;margin-left:6px}
 @media(min-width:701px){.memgrp .mbl{table-layout:fixed;width:100%}.memgrp .mbl th:nth-child(1){width:24%}.memgrp .mbl th:nth-child(2){width:15%}.memgrp .mbl th:nth-child(3){width:16%}.memgrp .mbl th:nth-child(4){width:20%}.memgrp .mbl .rl,.memgrp .mbl .sid{min-width:0;width:100%}}
+
+.editname{background:none;border:0;padding:2px 4px;font-size:.6em;cursor:pointer;vertical-align:middle;opacity:.75}
+.editname:hover{opacity:1}
+td .editname{font-size:.85em}
