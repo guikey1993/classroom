@@ -244,3 +244,13 @@ body.testing .top{padding-top:38px}
 .editname{background:none;border:0;padding:2px 4px;font-size:.6em;cursor:pointer;vertical-align:middle;opacity:.75}
 .editname:hover{opacity:1}
 td .editname{font-size:.85em}
+
+.termbar{background:var(--yellow)}
+body.viewing .termbar{top:auto}
+.termcard .bar{flex-wrap:wrap;gap:8px}
+.termcard h2{margin:0}
+#termBtn{cursor:pointer;font:inherit}
+.ctt td{vertical-align:middle}
+label.chk{display:flex;gap:8px;align-items:flex-start;font-size:14px}
+label.chk input{flex:none;margin-top:2px}
+#twMode{display:flex;max-width:100%}#twMode button{flex:1;white-space:nowrap}

@@ -80,7 +80,7 @@ const lvLabel = l => l ? (l[0] === 'm' ? 'ม.' : 'ป.') + l.slice(1) : 'ไม
 function teaName(m) {
   m = m || {};
   const nk = String(m.nickname || '').trim();
-  if (nk) return /^(ครู|พระ|สามเณร|หลวง|อาจารย์|ผอ)/.test(nk) ? nk : 'ครู' + nk;
+  if (nk) return /^(ครู|พระ|พอ\.|สามเณร|หลวง|อาจารย์|ผอ)/.test(nk) ? nk : (/^พระ/.test(String(m.full_name || '').trim()) ? 'พอ.' : 'ครู') + nk;
   const fn = String(m.full_name || '').trim().split(/\s+/);
   return (/^(สามเณร|พระมหา|พระ|นาย|นางสาว|นาง|ครู)$/.test(fn[0]) && fn[1] ? fn[0] + ' ' + fn[1] : fn[0]) || m.display_name || '';
 }
@@ -162,6 +162,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal
 
 /* ---------- เชื่อมต่อหลังบ้าน ---------- */
 async function api(action, payload) {
+  if (S.termView && OLDTERM_OK.indexOf(action) < 0) throw new Error('กำลังดูภาคเรียนเก่า (ดูอย่างเดียว) กด "กลับภาคเรียนปัจจุบัน" ก่อนบันทึก');
   if (window.DEMO_BACKEND) {
     net(true);
     try { await new Promise(r => setTimeout(r, window.DEMO_DELAY || 0)); return await window.DEMO_BACKEND(action, payload, S.viewAs); }
@@ -227,7 +228,14 @@ async function run(btn, fn, opt) {
     }
   }
 }
-async function reload() { S.D = await api('bootstrap', isAdmin() && S.mine && !S.viewing ? { mine: true } : {}); }
+async function reload() {
+  const p = isAdmin() && S.mine && !S.viewing ? { mine: true } : {};
+  if (S.termView) p.term_id = S.termView;
+  S.D = await api('bootstrap', p);
+  if (S.termView && S.D.term && S.D.term.current) S.termView = '';
+  drawTermBar();
+}
+const OLDTERM_OK = ['bootstrap', 'me', 'studentHome', 'testStatus'];
 
 /* ---------- สถานะระบบจากหลังบ้าน: โหมดทดสอบ + รอบการรีเซ็ต ---------- */
 function applyMeta(m, action) {
@@ -320,6 +328,7 @@ function renderWho() {
     (S.me ? `<span class="chip green">${esc(roleTh[S.me.role] || '')}</span>` : '') +
     (S.me && S.me.role === 'admin' && !S.viewing ? `<button type="button" class="chip out viewbtn" id="viewBtn">👁 สลับมุมมอง</button>` : '');
   if ($('#viewBtn')) $('#viewBtn').onclick = viewPicker;
+  if (S.D) drawTermBar();
   $('#who').innerHTML = safeUrl(l.pictureUrl) ? `<img src="${esc(l.pictureUrl)}" alt="">` : esc((name.trim()[0]) || '?');
 }
 
@@ -335,6 +344,122 @@ function drawViewBar() {
   b.innerHTML = `<span>👁 กำลังดูในมุมมองของ <b>${esc(S.viewing.name)}</b> (${rt}) · ดูอย่างเดียว บันทึกไม่ได้</span><button type="button" class="btn sm" id="viewExit">กลับเป็นแอดมิน</button>`;
   document.body.classList.add('viewing');
   $('#viewExit').onclick = () => { setViewAs(null); reboot('กำลังกลับเป็นแอดมิน…'); };
+}
+/* ---------- ภาคเรียน ---------- */
+function drawTermBar() {
+  const D = S.D || {}, t = D.term || {};
+  const chips = $('#chips');
+  if (chips && S.me && (S.me.role === 'teacher' || S.me.role === 'admin')) {
+    let c = $('#termBtn');
+    if (!c) { c = document.createElement('button'); c.type = 'button'; c.id = 'termBtn'; c.className = 'chip out yellow'; chips.insertBefore(c, $('#viewBtn')); c.onclick = termPicker; }
+    c.textContent = '📅 ' + (t.name ? 'เทอม ' + t.name : (isAdmin() ? 'ตั้งภาคเรียน' : 'ภาคเรียน'));
+  }
+  let b = $('#termBar');
+  if (!S.termView || t.current !== false) { if (b) b.remove(); document.body.classList.remove('oldterm'); return; }
+  if (!b) { b = document.createElement('div'); b.id = 'termBar'; b.className = 'viewbar termbar'; document.body.insertBefore(b, $('header.top')); }
+  b.innerHTML = `<span>📅 กำลังดูภาคเรียน <b>${esc(t.name)}</b> (ปิดแล้ว) · ดูอย่างเดียว บันทึกไม่ได้</span><button type="button" class="btn sm" id="termExit">กลับภาคเรียนปัจจุบัน</button>`;
+  document.body.classList.add('oldterm');
+  $('#termExit').onclick = e => switchTerm('', e.currentTarget);
+}
+function switchTerm(id, btn) {
+  return run(btn, async () => {
+    S.termView = id; await reload(); initStates(); closeModal();
+    toast(S.termView ? 'กำลังดูภาคเรียน ' + S.D.term.name : 'กลับภาคเรียนปัจจุบันแล้ว');
+    go(S.view === 'grade' ? 'work' : S.view || 'att');
+  }, { label: 'กำลังโหลด…', overlay: 'Loading...' });
+}
+function termPicker() {
+  const D = S.D || {}, ts = (D.terms || []).slice().reverse(), cur = ts.find(t => t.current), admin = isAdmin() && !S.viewing;
+  modal(`<h2>ภาคเรียน</h2>
+    ${cur ? `<p>ภาคเรียนปัจจุบัน <span class="chip yellow">${esc(cur.name)}</span></p>` : '<p class="warnbox small">ยังไม่ได้ตั้งภาคเรียน ข้อมูลที่มีอยู่ตอนนี้จะถูกนับเป็นภาคเรียนแรกเมื่อแอดมินตั้งชื่อ</p>'}
+    ${ts.length > 1 ? `<label class="f" for="tmSel">ดูข้อมูลภาคเรียน</label><select id="tmSel">${ts.map(t => `<option value="${esc(t.current ? '' : t.id)}" ${String((S.termView || '')) === String(t.current ? '' : t.id) ? 'selected' : ''}>${esc(t.name)}${t.current ? ' (ปัจจุบัน)' : ' (ดูอย่างเดียว)'}</option>`).join('')}</select>
+      <button type="button" class="btn" id="tmGo" style="margin-top:10px;width:100%">เปิดดู</button>` : ''}
+    ${admin ? `<div class="sep" style="margin:16px 0 10px;border-top:2px dashed var(--line)"></div>
+      <button type="button" class="btn acc" id="tmNew" style="width:100%">${cur ? '➕ ขึ้นภาคเรียนใหม่ / เลื่อนชั้น' : '➕ ตั้งภาคเรียนแรก'}</button>
+      <button type="button" class="btn" id="tmTeach" style="width:100%;margin-top:10px">👩‍🏫 จัดครูประจำวิชา (ทีละห้อง)</button>` : ''}
+    <div class="bar" style="margin-top:14px"><button class="btn" data-close>ปิด</button></div>`);
+  if ($('#tmGo')) $('#tmGo').onclick = e => switchTerm($('#tmSel').value, e.currentTarget);
+  if ($('#tmNew')) $('#tmNew').onclick = () => { if (S.termView) return toast('กลับภาคเรียนปัจจุบันก่อน'); termWizard(); };
+  if ($('#tmTeach')) $('#tmTeach').onclick = () => { if (S.termView) return toast('กลับภาคเรียนปัจจุบันก่อน'); classTeachEditor(S.cls); };
+}
+/* ชื่อห้องชั้นถัดไป: "ม.1 สวนดอก" -> "ม.2 สวนดอก", "ม.1/2" -> "ม.2/2" */
+function nextClassId(c, cls) {
+  const m = /(ม|ป)\.?\s*(\d)/.exec(String(c.name || '')); if (!m) return '';
+  const n = +m[2], lastLv = m[1] === 'ม' ? 6 : 6;
+  if (n >= lastLv) return 'grad';
+  const want = String(c.name).replace(m[0], m[0].replace(m[2], String(n + 1)));
+  const hit = cls.find(x => x.name === want); if (hit) return hit.id;
+  return '';
+}
+function termWizard() {
+  const D = S.D, cur = (D.terms || []).find(t => t.current);
+  const cls = (D.all_classes || D.classes || []).filter(c => !truthy(c.archived));
+  const cnt = cid => (D.students || []).filter(s => s.class_id === cid && truthy(s.active === '' ? true : s.active)).length;
+  const guess = (() => { if (!cur) return ''; const m = /^(\d)\/(\d{4})$/.exec(cur.name || ''); if (!m) return ''; return m[1] === '1' ? '2/' + m[2] : '1/' + (+m[2] + 1); })();
+  if (!cur) {
+    modal(`<h2>ตั้งภาคเรียนแรก</h2><p class="muted small">ตั้งชื่อภาคเรียนปัจจุบัน ข้อมูลที่มีอยู่ทั้งหมด (เช็คชื่อ งาน ตารางสอน) จะเป็นของภาคเรียนนี้ ไม่มีอะไรถูกย้ายหรือลบ</p>
+      <label class="f" for="twN">ชื่อภาคเรียน</label><input id="twN" placeholder="เช่น 2/2569" value="${esc((cls[0] || {}).term || '')}">
+      <div class="bar" style="margin-top:14px"><button class="btn" data-close>ยกเลิก</button><button class="btn pri" id="twOk">ตั้งภาคเรียน</button></div>`);
+    $('#twOk').onclick = e => run(e.currentTarget, async () => { await api('startTerm', { name: $('#twN').value }); await reload(); closeModal(); toast('ตั้งภาคเรียนแล้ว'); go(S.view || 'att'); }, 'กำลังบันทึก…');
+    return;
+  }
+  let mode = guess && guess[0] === '1' ? 'year' : 'semester';
+  const mapOpts = c => { const g = nextClassId(c, cls); return `<option value="" ${g === '' ? 'selected' : ''}>อยู่ห้องเดิม</option>` + cls.filter(x => x.id !== c.id).map(x => `<option value="${esc(x.id)}" ${g === x.id ? 'selected' : ''}>ย้ายไป ${esc(x.name)}</option>`).join('') + `<option value="grad" ${g === 'grad' ? 'selected' : ''}>🎓 จบการศึกษา</option>`; };
+  modal(`<h2>ขึ้นภาคเรียนใหม่</h2><p class="muted small">ภาคเรียนปัจจุบัน <b>${esc(cur.name)}</b> จะถูกปิดไว้ ข้อมูลเดิมไม่หาย ยังเปิดดูย้อนหลังได้ (ดูอย่างเดียว)</p>
+    <label class="f" for="twN">ชื่อภาคเรียนใหม่</label><input id="twN" placeholder="เช่น 1/2570" value="${esc(guess)}">
+    <label class="f" style="margin-top:10px">แบบไหน</label>
+    <div class="seg" id="twMode" role="group"><button type="button" data-m="semester">เทอมถัดไป</button><button type="button" data-m="year">ปีใหม่ เลื่อนชั้น</button></div>
+    <div id="twMap" style="margin-top:10px"></div>
+    <label class="chk" style="margin-top:12px"><input type="checkbox" id="twCopy"> คัดลอกตารางสอน (ครูประจำวิชา) จากภาคเรียน ${esc(cur.name)} แล้วค่อยแก้</label>
+    <p class="muted small">ถ้าไม่คัดลอก ครูทุกคนจะยังไม่มีห้องที่สอน จนกว่าแอดมินจะจัดครูประจำวิชาใหม่</p>
+    <label class="chk" style="margin-top:8px"><input type="checkbox" id="twOk1"> เข้าใจแล้ว ภาคเรียน ${esc(cur.name)} จะแก้ไขไม่ได้อีก</label>
+    <p class="muted small">แนะนำ: ลองใน "โหมดทดสอบ" (หน้าสมาชิก) ก่อนได้ ล้างกลับได้ทั้งหมด</p>
+    <div class="bar" style="margin-top:14px"><button class="btn" data-close>ยกเลิก</button><button class="btn pri" id="twOk" disabled>เริ่มภาคเรียนใหม่</button></div>`);
+  const draw = () => {
+    $$('#twMode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === mode));
+    $('#twCopy').checked = mode === 'semester';
+    $('#twMap').innerHTML = mode === 'year' ? `<p class="muted small">นักเรียนแต่ละห้องจะไปอยู่ห้องไหน (ระบบเดาจากชื่อห้องให้แล้ว ตรวจอีกครั้ง) นักเรียนรายคนที่ซ้ำชั้นหรือย้ายออก แก้ทีหลังได้ที่หน้า "ห้องและนักเรียน"</p>
+      <div class="scrollbox"><table><tbody>${cls.map(c => `<tr><td><b>${esc(c.name)}</b> <span class="muted small">${cnt(c.id)} คน</span></td><td class="right"><select data-map="${esc(c.id)}" style="width:auto;max-width:48vw">${mapOpts(c)}</select></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">นักเรียนอยู่ห้องเดิม เริ่มเช็คชื่อและสั่งงานของเทอมใหม่</p>';
+  };
+  draw();
+  $('#twMode').onclick = e => { const b = e.target.closest('button[data-m]'); if (b) { mode = b.dataset.m; draw(); } };
+  $('#twOk1').onchange = e => { $('#twOk').disabled = !e.target.checked; };
+  $('#twOk').onclick = e => run(e.currentTarget, async () => {
+    const class_map = {}; $$('#twMap select[data-map]').forEach(s => { class_map[s.dataset.map] = s.value; });
+    const r = await api('startTerm', { name: $('#twN').value, mode, class_map, copy_teaching: $('#twCopy').checked });
+    S.termView = ''; await reload(); initStates(); closeModal();
+    toast(`เริ่มภาคเรียน ${r.term.name} แล้ว` + (mode === 'year' ? ` · เลื่อนชั้น ${r.moved} คน · จบ ${r.graduated} คน` : '') + (r.copied ? ` · คัดลอกตารางสอน ${r.copied} รายการ` : ''));
+    if (!r.copied) classTeachEditor(S.cls); else go(S.view || 'att');
+  }, { label: 'กำลังเริ่มภาคเรียนใหม่…', overlay: 'กำลังขึ้นภาคเรียนใหม่…' });
+}
+/* จัดครูประจำวิชาทีละห้อง: ห้อง -> แต่ละวิชาเลือกครู (สลับครูได้แค่เปลี่ยนตัวเลือก) */
+function classTeachEditor(cid0) {
+  const D = S.D, cls = (D.all_classes || D.classes || []).filter(c => !truthy(c.archived)), subs = D.all_subjects || D.subjects || [];
+  const teachers = (D.members || []).filter(m => m.role === 'teacher' || m.role === 'admin');
+  let cid = cls.some(c => c.id === cid0) ? cid0 : (cls[0] || {}).id || '';
+  modal(`<h2>จัดครูประจำวิชา</h2><p class="muted small">เลือกห้อง แล้วเลือกครูของแต่ละวิชา${D.term && D.term.name ? ' (ภาคเรียน ' + esc(D.term.name) + ')' : ''} ครูจะเห็นเฉพาะห้องและวิชาที่ได้รับ</p>
+    <label class="f" for="ctC">ห้อง</label><select id="ctC">${opts(cls, cid)}</select>
+    <div id="ctList" style="margin-top:10px"></div>
+    <div class="bar" style="margin-top:14px"><button class="btn" data-close>ปิด</button><button class="btn pri" id="ctOk">บันทึกห้องนี้</button></div>`);
+  const draw = () => {
+    const lv = classLevel(cid), cur = D.teaching.filter(t => t.class_id === cid);
+    let list = lv ? subs.filter(x => subLevel(x) === lv) : [];
+    if (!list.length) list = subs.slice();
+    cur.forEach(t => { if (!list.some(x => x.id === t.subject_id)) { const x = subs.find(y => y.id === t.subject_id); if (x) list.push(x); } });
+    $('#ctList').innerHTML = list.length ? `<div class="scrollbox" style="max-height:52vh"><table class="ctt"><tbody>${list.map(x => {
+      const has = cur.filter(t => t.subject_id === x.id).map(t => t.teacher_id);
+      return `<tr><td><b>${esc(x.name)}</b> <span class="muted small">${esc(x.code || '')}</span>${has.length > 1 ? `<div class="muted small">มีครู ${has.length} คน บันทึกแล้วจะเหลือคนที่เลือก</div>` : ''}</td>
+        <td class="right"><select data-sj="${esc(x.id)}" style="width:auto;max-width:46vw"><option value="">— ยังไม่มีครู —</option>${teachers.map(m => `<option value="${esc(m.id)}" ${has[0] === m.id ? 'selected' : ''}>${esc(teaName(m))}${m.nickname ? '' : ''}</option>`).join('')}</select></td></tr>`;
+    }).join('')}</tbody></table></div>` : '<p class="muted">ยังไม่มีวิชา เพิ่มวิชาในหน้า "ห้องและนักเรียน" ก่อน</p>';
+  };
+  draw();
+  $('#ctC').onchange = e => { cid = e.target.value; draw(); };
+  $('#ctOk').onclick = e => run(e.currentTarget, async () => {
+    const pairs = $$('#ctList select[data-sj]').map(s => ({ subject_id: s.dataset.sj, teacher_id: s.value }));
+    await api('setClassTeaching', { class_id: cid, pairs });
+    await reload(); initStates(); toast('บันทึกครูประจำวิชา ' + nameOf('classes', cid) + ' แล้ว');
+    draw();
+  }, 'กำลังบันทึก…');
 }
 function viewPicker() {
   const D = S.D || {}, teachers = (D.members || []).filter(m => (m.role === 'teacher' || m.role === 'admin') && m.id !== S.me.id);
@@ -1001,7 +1126,8 @@ function vPpl() {
   const admin = S.me.role === 'admin';
   if (!admin && needSetup()) return;
   const allC = admin ? (D.all_classes || D.classes) : D.classes, allS = admin ? (D.all_subjects || D.subjects) : D.subjects;
-  main.innerHTML = `<div class="grid2">
+  const tN = (D.term || {}).name;
+  main.innerHTML = `${admin && !S.viewing ? `<div class="card termcard"><div class="bar"><h2>ภาคเรียน ${tN ? `<span class="chip yellow">${esc(tN)}</span>` : '<span class="chip pink">ยังไม่ได้ตั้ง</span>'}</h2><span class="tbl-actions"><button class="btn sm" id="tcTeach">👩‍🏫 จัดครูประจำวิชา</button><button class="btn sm acc" id="tcNew">${tN ? 'ขึ้นภาคเรียนใหม่ / เลื่อนชั้น' : 'ตั้งภาคเรียนแรก'}</button></span></div></div>` : ''}<div class="grid2">
    ${admin ? `<div class="card"><div class="bar"><h2>ห้องเรียน</h2><button class="btn sm pri" id="cAdd">+ เพิ่มห้อง</button></div>
      ${allC.length ? `<div class="scrollbox"><table><tbody>${allC.map(c => `<tr><td><b>${esc(c.name)}</b> <span class="muted small">${esc(c.term)}${truthy(c.archived) ? ' · ปิดแล้ว' : ''}</span></td><td class="right muted small">${classStudents(c.id).length} คน</td><td class="right"><button class="btn sm" data-ec="${esc(c.id)}">แก้ไข</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">ยังไม่มีห้อง เช่น ม.1/1</p>'}</div>`
      : `<div class="card"><div class="bar"><h2>ห้องที่ฉันสอน</h2></div><div class="chips">${myPairs().map(x => `<span class="chip out yellow">${esc(x.label)}</span>`).join('') || '<span class="muted">ยังไม่ได้ตั้ง</span>'}</div><p class="muted small">เห็นและจัดการได้เฉพาะห้องและวิชาในรายการนี้ ถ้าต้องการเพิ่มหรือแก้ ติดต่อแอดมิน</p></div>`}
@@ -1013,6 +1139,8 @@ function vPpl() {
     ${st.map(s => `<tr><td class="t-no"><span>${esc(s.no || '-')}</span></td><td class="t-nm"><b>${esc(s.full_name)}</b>${s.nickname ? ` <span class="muted">(${esc(s.nickname)})</span>` : ''}</td><td class="t-id muted small">รหัส ${esc(s.id)}</td><td class="t-ln">${s.has_line ? '<span class="cell c-present">ผูก LINE แล้ว</span>' : '<span class="cell">ยังไม่ผูก</span>'}</td><td class="t-act right"><button class="btn sm" data-est="${esc(s.id)}">แก้ไข</button></td></tr>`).join('')}</tbody></table>
     <p class="muted small">นักเรียนผูก LINE เองตอนเปิดลิงก์ครั้งแรกโดยกรอกรหัสนักเรียน · ${st.filter(s => s.has_line).length}/${st.length} คนผูกแล้ว</p>` : '<p class="muted">ยังไม่มีนักเรียนในห้องนี้ นำเข้าจาก Excel ได้เลย</p>'}</div>`;
   if ($('#pC')) $('#pC').onchange = e => { setCls(e.target.value); go('ppl'); };
+  if ($('#tcTeach')) $('#tcTeach').onclick = () => { if (S.termView) return toast('กลับภาคเรียนปัจจุบันก่อน'); classTeachEditor(p.class_id); };
+  if ($('#tcNew')) $('#tcNew').onclick = () => { if (S.termView) return toast('กลับภาคเรียนปัจจุบันก่อน'); termWizard(); };
   if ($('#cAdd')) $('#cAdd').onclick = () => editClass({});
   if ($('#stLink')) $('#stLink').onclick = () => p.class_id ? classLink(p.class_id) : toast('ยังไม่มีห้อง');
   $('#sAdd').onclick = () => editSubject({});
@@ -1100,7 +1228,7 @@ function parseRoster(buf) {
 /* ---------- สมาชิก (แอดมิน) ---------- */
 function vMem() {
   const ms = S.D.members.slice().sort((a, b) => (a.role === 'pending' ? -1 : 0) - (b.role === 'pending' ? -1 : 0) || String(a.created_at).localeCompare(String(b.created_at)));
-  const RL = { pending: 'รออนุมัติ', student: 'นักเรียน', teacher: 'ครู', admin: 'แอดมิน', blocked: 'ระงับ' };
+  const RL = { pending: 'รออนุมัติ', student: 'นักเรียน', teacher: 'ครู', admin: 'แอดมิน', blocked: 'ระงับ / ไม่ได้สอนแล้ว' };
   main.onclick = null;
   const row = m => `<tr data-m="${esc(m.id)}"><td class="t-fn"><b>${esc(m.full_name || '-')}</b>${m.role !== 'student' && m.nickname ? ` <span class="muted small">(${esc(teaName(m))})</span>` : ''}${m.role !== 'student' ? ` <button type="button" class="editname" data-en="${esc(m.id)}" aria-label="แก้ชื่อ">✏️</button>` : ''}</td><td class="t-dn muted small">LINE: ${esc(m.display_name)}</td><td class="t-rl"><select class="rl" aria-label="บทบาท">${Object.keys(RL).map(k => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${RL[k]}</option>`).join('')}</select></td>
     <td class="t-sid"><input class="sid" value="${esc(m.student_id)}" placeholder="รหัสนักเรียน" aria-label="รหัสนักเรียน"></td><td class="t-act right"><span class="tbl-actions">${m.role === 'pending' ? `<button class="btn sm acc" data-ok="${esc(m.id)}">อนุมัติเป็นครู</button>` : ''}${m.role === 'teacher' || m.role === 'admin' ? `<button class="btn sm${S.D.teaching.some(t => t.teacher_id === m.id) ? '' : ' acc'}" data-tt="${esc(m.id)}">ตารางสอน (${S.D.teaching.filter(t => t.teacher_id === m.id).length})</button>` : ''}<button class="btn sm pri" data-save>บันทึก</button></span></td></tr>`;
@@ -1118,7 +1246,7 @@ function vMem() {
   ${pend.length ? group('รออนุมัติ', 'pink', pend, '', '') : ''}
   ${group('ครูและแอดมิน', 'yellow', tea, '', 'ยังไม่มีครู')}
   ${group('นักเรียน', 'green', stuShown, `<select id="memCls" aria-label="กรองตามห้อง" style="width:auto;max-width:55vw"><option value="">ทุกห้อง (${stu.length})</option>${cls.map(c => `<option value="${esc(c.id)}" ${S.memCls === c.id ? 'selected' : ''}>${esc(c.name)} (${stu.filter(m => clsOf(m) === c.id).length})</option>`).join('')}${stu.some(m => !clsOf(m)) ? `<option value="-" ${S.memCls === '-' ? 'selected' : ''}>ไม่พบห้อง (${stu.filter(m => !clsOf(m)).length})</option>` : ''}</select>`, S.memCls ? 'ไม่มีนักเรียนในห้องนี้ที่ผูก LINE แล้ว' : 'ยังไม่มีนักเรียนลงทะเบียน')}
-  ${blk.length ? group('ระงับการใช้งาน', 'out', blk, '', '') : ''}`;
+  ${blk.length ? group('ระงับ / ไม่ได้สอนแล้ว', 'out', blk, '', '') : ''}`;
   $('#memCls').onchange = e => { S.memCls = e.target.value; vMem(); };
   $$('[data-tt]').forEach(b => b.onclick = () => teachingEditor(b.dataset.tt));
   $$('[data-en]').forEach(b => b.onclick = () => nameEditor(S.D.members.find(x => x.id === b.dataset.en)));
