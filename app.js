@@ -80,7 +80,11 @@ const lvLabel = l => l ? (l[0] === 'm' ? 'ม.' : 'ป.') + l.slice(1) : 'ไม
 function teaName(m) {
   m = m || {};
   const nk = String(m.nickname || '').trim();
-  if (nk) return /^(ครู|พระ|พอ\.|สามเณร|หลวง|อาจารย์|ผอ)/.test(nk) ? nk : (/^พระ/.test(String(m.full_name || '').trim()) ? 'พอ.' : 'ครู') + nk;
+  if (nk) {
+    if (/^(ครู|พระ|พอ\.|พม\.|พ\.อ\.|พ\.ม\.|สามเณร|หลวง|อาจารย์|ผอ)/.test(nk)) return nk;
+    const fu = String(m.full_name || '').trim(), ab = /^(พม\.|พอ\.|พ\.ม\.|พ\.อ\.)/.exec(fu);
+    return (ab ? ab[1] : /^(พระ|หลวง)/.test(fu) ? 'พอ.' : 'ครู') + nk;
+  }
   const fn = String(m.full_name || '').trim().split(/\s+/);
   return (/^(สามเณร|พระมหา|พระ|นาย|นางสาว|นาง|ครู)$/.test(fn[0]) && fn[1] ? fn[0] + ' ' + fn[1] : fn[0]) || m.display_name || '';
 }
