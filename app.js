@@ -1118,8 +1118,47 @@ function vDash() {
     ${watch.length ? watch.map(r => `<div class="wl"><span class="wl-no">${esc(r.s.no || '-')}</span><div class="wl-b"><b>${esc(r.s.full_name)}</b>${r.s.nickname ? ` <span class="muted small">(${esc(r.s.nickname)})</span>` : ''}
       <div class="wl-c"><span class="cell" style="background:${pctCol(r.pct)}">มา ${r.pct == null ? '-' : r.pct + '%'}</span>${r.absent ? `<span class="cell c-absent">ขาด ${r.absent} คาบ</span>` : ''}${r.miss ? `<span class="cell c-missing">ค้าง ${r.miss} ชิ้น</span>` : ''}</div></div></div>`).join('') + `
     <p class="muted small">แสดงคนที่มาเรียนต่ำกว่า 80% ขาดตั้งแต่ 2 คาบ หรือมีงานเลยกำหนดที่ยังไม่ส่ง</p>` : '<p class="muted">ไม่มีใครน่าห่วง เยี่ยมมาก</p>'}</div>
-  ${compare}`;
+  ${compare}
+  ${isAdmin() && !S.viewing ? '<div class="card" id="bstCard"></div>' : ''}`;
   bindPair(st, vDash);
+  if ($('#bstCard')) botStatCard();
+}
+/* ---------- สถิติบอท (แอดมิน) ---------- */
+async function botStatCard(force) {
+  const B = S.bst || (S.bst = { range: 'week', role: '', cls: '', cache: {} });
+  const el = $('#bstCard'); if (!el) return;
+  const RG = [['today', 'วันนี้'], ['week', 'สัปดาห์นี้'], ['month', 'เดือนนี้'], ['all', 'ทั้งหมด']];
+  const head = `<div class="bar"><h2>สถิติการใช้บอท</h2><div class="seg" id="bstR" role="group" aria-label="ช่วงเวลา">${RG.map(r => `<button type="button" data-r="${r[0]}" aria-pressed="${B.range === r[0]}">${r[1]}</button>`).join('')}</div></div>`;
+  let d = B.cache[B.range];
+  if (!d || force) {
+    el.innerHTML = head + '<p class="muted">กำลังโหลด…</p>';
+    bindR();
+    try { d = await api('botStats', { range: B.range }); B.cache[B.range] = d || { none: true }; }
+    catch (e) { el.innerHTML = head + `<p class="muted">${esc(e.message)}</p>`; bindR(); return; }
+    if (!$('#bstCard')) return;
+  }
+  if (!d || d.none) { el.innerHTML = head + '<p class="muted">ยังไม่มีข้อมูล (ยังไม่ได้ติดตั้งบอท หรือ Core.gs ยังเป็นรุ่นเก่า)</p>'; return bindR(); }
+  const ppl = (d.people || []).filter(p => (!B.role || p.role === B.role) && (!B.cls || (B.cls === '-' ? !p.cls : p.cls === B.cls)));
+  const sum = ppl.reduce((a, p) => { a.ai += +p.ai || 0; a.data += +p.data || 0; return a; }, { ai: 0, data: 0 });
+  const cls = d.classes || [], mx = Math.max(1, ...cls.map(c => +c.total || 0));
+  const roles = (d.roles || []).map(r => r.role), clsNames = cls.map(c => c.cls);
+  el.innerHTML = head + `<div class="stats4 bst4">
+      <div><span class="chip blue">ถาม AI</span><b>${sum.ai}</b></div>
+      <div><span class="chip orange">ถามข้อมูล</span><b>${sum.data}</b></div>
+      <div><span class="chip yellow">รวม</span><b>${sum.ai + sum.data}</b></div>
+      <div><span class="chip green">คนที่ใช้</span><b>${ppl.length}</b></div></div>
+    ${cls.length ? `<h3 style="margin:14px 0 6px">แยกห้อง <span class="muted small">(นักเรียน)</span></h3>${cls.map(c => `<div class="bsb"><span class="bsb-l">${esc(c.cls)}</span><span class="bsb-t"><i class="ai" style="width:${(+c.ai || 0) / mx * 100}%"></i><i class="dt" style="width:${(+c.data || 0) / mx * 100}%"></i></span><b>${+c.total || 0}</b></div>`).join('')}
+      <div class="lg"><span><i style="background:#8fc4ff"></i>ถาม AI</span><span><i style="background:#ffb169"></i>ถามข้อมูล</span></div>` : ''}
+    <div class="row" style="margin-top:12px"><select id="bstRole" aria-label="กรองบทบาท"><option value="">ทุกบทบาท</option>${roles.map(r => `<option ${B.role === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
+      <select id="bstCls" aria-label="กรองห้อง"><option value="">ทุกห้อง</option>${clsNames.map(c => `<option ${B.cls === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="-" ${B.cls === '-' ? 'selected' : ''}>ไม่มีห้อง (ครู/แอดมิน)</option></select></div>
+    ${ppl.length ? `<div class="scrollbox" style="max-height:50vh;margin-top:10px"><table class="bstt"><thead><tr><th>ชื่อ</th><th>บทบาท</th><th>ห้อง</th><th class="right">AI</th><th class="right">ข้อมูล</th><th class="right">รวม</th></tr></thead><tbody>
+      ${ppl.map(p => `<tr><td><b>${esc(p.name)}</b></td><td class="muted small">${esc(p.role)}</td><td class="muted small">${esc(p.cls || '-')}</td><td class="right">${+p.ai || 0}</td><td class="right">${+p.data || 0}</td><td class="right"><b>${+p.total || 0}</b></td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="muted">ไม่มีการใช้บอทในช่วงนี้</p>'}
+    <p class="muted small">${esc(d.label || '')} · นับจำนวนครั้งที่ถาม ไม่เก็บข้อความที่ถาม · ถาม AI = คุยทั่วไปกับบอท, ถามข้อมูล = ถามเรื่องเช็คชื่อ/งาน/รายชื่อ</p>`;
+  bindR();
+  $('#bstRole').onchange = e => { B.role = e.target.value; botStatCard(); };
+  $('#bstCls').onchange = e => { B.cls = e.target.value; botStatCard(); };
+  function bindR() { const s = $('#bstR'); if (s) s.onclick = e => { const b = e.target.closest('button[data-r]'); if (b && b.dataset.r !== B.range) { B.range = b.dataset.r; botStatCard(); } }; }
 }
 
 /* ---------- ห้อง วิชา นักเรียน ---------- */

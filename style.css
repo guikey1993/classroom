@@ -254,3 +254,12 @@ body.viewing .termbar{top:auto}
 label.chk{display:flex;gap:8px;align-items:flex-start;font-size:14px}
 label.chk input{flex:none;margin-top:2px}
 #twMode{display:flex;max-width:100%}#twMode button{flex:1;white-space:nowrap}
+
+#bstCard .bar{flex-wrap:wrap;gap:8px}
+.bst4{margin-top:10px}
+.bsb{display:grid;grid-template-columns:minmax(70px,auto) 1fr 40px;gap:8px;align-items:center;margin:6px 0;font-size:14px}
+.bsb-t{display:flex;height:16px;border:2px solid var(--line);border-radius:10px;overflow:hidden;background:var(--soft)}
+.bsb-t i.ai{background:#8fc4ff}.bsb-t i.dt{background:#ffb169}
+.bsb b{text-align:right}
+.bstt td,.bstt th{padding:6px 8px;font-size:14px}
+#bstR{display:flex;width:100%;max-width:440px}#bstR button{flex:1;padding:0 4px;white-space:nowrap;font-size:14px}
