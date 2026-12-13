@@ -439,7 +439,7 @@ function termWizard() {
 /* จัดครูประจำวิชาทีละห้อง: ห้อง -> แต่ละวิชาเลือกครู (สลับครูได้แค่เปลี่ยนตัวเลือก) */
 function classTeachEditor(cid0) {
   const D = S.D, cls = (D.all_classes || D.classes || []).filter(c => !truthy(c.archived)), subs = D.all_subjects || D.subjects || [];
-  const teachers = (D.members || []).filter(m => m.role === 'teacher' || m.role === 'admin');
+  const teachers = (D.members || []).filter(m => (m.role === 'teacher' || m.role === 'admin') && !m.alias_of);
   let cid = cls.some(c => c.id === cid0) ? cid0 : (cls[0] || {}).id || '';
   modal(`<h2>จัดครูประจำวิชา</h2><p class="muted small">เลือกห้อง แล้วเลือกครูของแต่ละวิชา${D.term && D.term.name ? ' (ภาคเรียน ' + esc(D.term.name) + ')' : ''} ครูจะเห็นเฉพาะห้องและวิชาที่ได้รับ</p>
     <label class="f" for="ctC">ห้อง</label><select id="ctC">${opts(cls, cid)}</select>
@@ -466,7 +466,7 @@ function classTeachEditor(cid0) {
   }, 'กำลังบันทึก…');
 }
 function viewPicker() {
-  const D = S.D || {}, teachers = (D.members || []).filter(m => (m.role === 'teacher' || m.role === 'admin') && m.id !== S.me.id);
+  const D = S.D || {}, teachers = (D.members || []).filter(m => (m.role === 'teacher' || m.role === 'admin') && m.id !== S.me.id && !m.alias_of);
   const cls = (D.all_classes || D.classes || []).filter(c => !truthy(c.archived));
   let type = teachers.length ? 'teacher' : 'student', cid = S.cls || (cls[0] || {}).id || '';
   const draw = () => {
@@ -1054,14 +1054,30 @@ function workSummary(cid, sid) {
   return { rows, miss, pct: pctOf(sent, need), missTotal: Object.keys(miss).reduce((s, k) => s + miss[k], 0) };
 }
 function trendSvg(days) {
-  const d = days.slice(-20), n = d.length, W = Math.max(n * 18, 120), H = 110;
-  if (!n) return '';
-  const bw = W / n;
-  const bars = d.map((x, i) => { const h = Math.max(2, (x.pct || 0) * 0.9); return `<rect x="${(i * bw + 3).toFixed(1)}" y="${(100 - h).toFixed(1)}" width="${(bw - 6).toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${pctCol(x.pct)}" stroke="currentColor" stroke-width="1.5"><title>${esc(thDate(x.date))} ${x.pct}%</title></rect>`; }).join('');
-  return `<svg class="trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="% มาเรียนรายวัน ${n} วันล่าสุด">
-    <line x1="0" x2="${W}" y1="${100 - 72}" y2="${100 - 72}" stroke="currentColor" stroke-dasharray="4 4" stroke-width="1" opacity=".5"/>${bars}
-    <line x1="0" x2="${W}" y1="100.5" y2="100.5" stroke="currentColor" stroke-width="2"/></svg>
-    <div class="bar small muted"><span>${esc(thDate(d[0].date))}</span><span>เส้นประ = 80%</span><span>${esc(thDate(d[n - 1].date))}</span></div>`;
+  const d = days.slice(-30);
+  if (!d.length) return '';
+  const dm = x => { const t = new Date(x + 'T00:00:00'); return t.getDate() + '/' + (t.getMonth() + 1); };
+  return `<div class="tcol-wrap"><div class="tcols" role="img" aria-label="% มาเรียนรายวัน ${d.length} วัน"><i class="t80" title="80%"></i>
+    ${d.map(x => `<button type="button" class="tcol" data-dd="${esc(x.date)}" title="${esc(thDate(x.date))} ${x.pct == null ? '-' : x.pct + '%'}"><span class="tv">${x.pct == null ? '-' : x.pct}</span><span class="tb"><i style="height:${Math.max(2, x.pct || 0)}%;background:${pctCol(x.pct)}"></i></span><span class="td">${dm(x.date)}</span></button>`).join('')}</div></div>
+    <p class="muted small" style="margin:6px 0 0">ตัวเลขบนแท่ง = % มาเรียน (มา + สาย) · เส้นประ = 80% · กดที่แท่งเพื่อดูว่าวันนั้นเช็ควิชาอะไร</p>`;
+}
+/* การมาเรียนแยกวิชา (ห้องเดียว ทุกวิชาที่เห็น) */
+function attBySubject(cid) {
+  const subs = {}; S.D.att_sessions.filter(x => x.class_id === cid && !truthy(x.holiday)).forEach(x => { subs[x.subject_id] = (subs[x.subject_id] || 0) + 1; });
+  const rows = Object.keys(subs).map(id => ({ id, n: subs[id], a: attSummary(cid, id) })).sort((x, y) => (x.a.pct == null ? 101 : x.a.pct) - (y.a.pct == null ? 101 : y.a.pct));
+  return rows.length ? rows.map(r => hbar(esc(nameOf('subjects', r.id)), r.a.pct, r.a.pct == null ? '-' : r.a.pct + '%', `เช็ค ${r.n} ครั้ง`)).join('') + '<p class="muted small" style="margin:6px 0 0">% มาเรียน (มา + สาย) ของแต่ละวิชา เรียงจากน้อยไปมาก</p>' : '<p class="muted">ยังไม่มีการเช็คชื่อ</p>';
+}
+/* กดแท่งรายวัน: วันนั้นเช็ควิชาอะไรบ้าง */
+function dayDetail(cid, sid, date) {
+  const ses = S.D.att_sessions.filter(x => x.class_id === cid && x.date === date && (!sid || x.subject_id === sid));
+  const rows = ses.map(x => {
+    const rs = S.D.att_records.filter(r => r.session_id === x.id), c = {}; KEYS.forEach(k => { c[k] = rs.filter(r => r.status === k).length; });
+    return { x, c, pct: pctOf(c.present + c.late, rs.length) };
+  });
+  modal(`<h2>${esc(thDate(date))}</h2><p class="muted small">${esc(nameOf('classes', cid))} · เช็คชื่อ ${ses.length} วิชา</p>
+    ${rows.map(r => `<div class="dd"><div class="bar"><b>${esc(nameOf('subjects', r.x.subject_id))}</b><span class="cell" style="background:${pctCol(r.pct)}">${truthy(r.x.holiday) ? 'หยุด' : (r.pct == null ? '-' : r.pct + '%')}</span></div>
+      <div class="muted small">${truthy(r.x.holiday) ? esc(r.x.holiday_name || 'วันหยุด') : KEYS.filter(k => r.c[k]).map(k => ST[k] + ' ' + r.c[k]).join(' · ')} · ${esc(r.x.periods || 1)} คาบ · บันทึกโดย ${esc(r.x.updated_by || '-')}</div></div>`).join('')}
+    <div class="bar" style="margin-top:14px"><span></span><button class="btn" data-close>ปิด</button></div>`);
 }
 /* กราฟแท่งเทียบทุกห้อง: กรอบ = นักเรียนทั้งหมด, ข้างใน = มาเรียน (ฟ้า) / ส่งงาน (ส้ม) */
 function cmpChart(rows) {
@@ -1111,7 +1127,8 @@ function vDash() {
     <div><span class="chip yellow">ส่งงาน</span><b>${W.pct == null ? '-' : W.pct + '%'}</b></div>
     <div><span class="chip pink">ค้างส่ง</span><b>${W.missTotal}<small class="muted" style="font-size:13px"> ชิ้น</small></b></div></div>
   <div class="grid2">
-  <div class="card"><h2>การมาเรียนรายวัน</h2>${A.days.length ? trendSvg(A.days) + mixBar : '<p class="muted">ยังไม่มีการเช็คชื่อ</p>'}</div>
+  <div class="card"><div class="bar"><h2>การมาเรียน</h2>${sid ? '' : `<div class="seg sm" id="attMode" role="group" aria-label="แบบกราฟ"><button type="button" data-m="day" aria-pressed="${S.attMode !== 'sub'}">รายวัน</button><button type="button" data-m="sub" aria-pressed="${S.attMode === 'sub'}">รายวิชา</button></div>`}</div>
+    ${A.days.length ? (!sid && S.attMode === 'sub' ? attBySubject(cid) : trendSvg(A.days, cid, sid)) + mixBar : '<p class="muted">ยังไม่มีการเช็คชื่อ</p>'}</div>
   <div class="card"><h2>การส่งงานแต่ละชิ้น</h2>${W.rows.length ? W.rows.slice().reverse().map(r => hbar(esc(r.a.title), pctOf(r.sent, r.n), `${r.sent}/${r.n}`, r.due ? (r.miss ? `ค้าง ${r.miss} คน` : 'ครบแล้ว') : 'ยังไม่ถึงกำหนด')).join('') : '<p class="muted">ยังไม่มีงานที่มอบให้</p>'}</div>
   </div>
   <div class="card"><div class="bar"><h2>นักเรียนที่ควรติดตาม</h2><span class="chip pink">${watch.length} คน</span></div>
@@ -1121,6 +1138,8 @@ function vDash() {
   ${compare}
   ${isAdmin() && !S.viewing ? '<div class="card" id="bstCard"></div>' : ''}`;
   bindPair(st, vDash);
+  if ($('#attMode')) $('#attMode').onclick = e => { const b = e.target.closest('button[data-m]'); if (b) { S.attMode = b.dataset.m; vDash(); } };
+  $$('[data-dd]').forEach(b => b.onclick = () => dayDetail(cid, sid, b.dataset.dd));
   if ($('#bstCard')) botStatCard();
 }
 /* ---------- สถิติบอท (แอดมิน) ---------- */
@@ -1273,8 +1292,10 @@ function vMem() {
   const ms = S.D.members.slice().sort((a, b) => (a.role === 'pending' ? -1 : 0) - (b.role === 'pending' ? -1 : 0) || String(a.created_at).localeCompare(String(b.created_at)));
   const RL = { pending: 'รออนุมัติ', student: 'นักเรียน', teacher: 'ครู', admin: 'แอดมิน', blocked: 'ระงับ / ไม่ได้สอนแล้ว' };
   main.onclick = null;
-  const row = m => `<tr data-m="${esc(m.id)}"><td class="t-fn"><b>${esc(m.full_name || '-')}</b>${m.role !== 'student' && m.nickname ? ` <span class="muted small">(${esc(teaName(m))})</span>` : ''}${m.role !== 'student' ? ` <button type="button" class="editname" data-en="${esc(m.id)}" aria-label="แก้ชื่อ">✏️</button>` : ''}</td><td class="t-dn muted small">LINE: ${esc(m.display_name)}</td><td class="t-rl"><select class="rl" aria-label="บทบาท">${Object.keys(RL).map(k => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${RL[k]}</option>`).join('')}</select></td>
-    <td class="t-sid"><input class="sid" value="${esc(m.student_id)}" placeholder="รหัสนักเรียน" aria-label="รหัสนักเรียน"></td><td class="t-act right"><span class="tbl-actions">${m.role === 'pending' ? `<button class="btn sm acc" data-ok="${esc(m.id)}">อนุมัติเป็นครู</button>` : ''}${m.role === 'teacher' || m.role === 'admin' ? `<button class="btn sm${S.D.teaching.some(t => t.teacher_id === m.id) ? '' : ' acc'}" data-tt="${esc(m.id)}">ตารางสอน (${S.D.teaching.filter(t => t.teacher_id === m.id).length})</button>` : ''}<button class="btn sm pri" data-save>บันทึก</button></span></td></tr>`;
+  const mainOf = m => m.alias_of && S.D.members.find(x => x.id === m.alias_of);
+  const row = m => mainOf(m) ? `<tr data-m="${esc(m.id)}" class="alias"><td class="t-fn"><b>${esc(teaName(mainOf(m)))}</b> <span class="chip out purple small">บัญชีสำรอง</span></td><td class="t-dn muted small">LINE: ${esc(m.display_name)}</td><td class="t-rl muted small" colspan="2">ใช้สิทธิ์และตารางสอนของ ${esc(mainOf(m).full_name || '')} (LINE: ${esc(mainOf(m).display_name)})</td><td class="t-act right"><span class="tbl-actions"><button class="btn sm" data-al="${esc(m.id)}">เปลี่ยน / ยกเลิก</button></span></td></tr>`
+    : `<tr data-m="${esc(m.id)}"><td class="t-fn"><b>${esc(m.full_name || '-')}</b>${m.role !== 'student' && m.nickname ? ` <span class="muted small">(${esc(teaName(m))})</span>` : ''}${m.role !== 'student' ? ` <button type="button" class="editname" data-en="${esc(m.id)}" aria-label="แก้ชื่อ">✏️</button>` : ''}</td><td class="t-dn muted small">LINE: ${esc(m.display_name)}</td><td class="t-rl"><select class="rl" aria-label="บทบาท">${Object.keys(RL).map(k => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${RL[k]}</option>`).join('')}</select></td>
+    <td class="t-sid"><input class="sid" value="${esc(m.student_id)}" placeholder="รหัสนักเรียน" aria-label="รหัสนักเรียน"></td><td class="t-act right"><span class="tbl-actions">${m.role === 'pending' ? `<button class="btn sm acc" data-ok="${esc(m.id)}">อนุมัติเป็นครู</button>` : ''}${m.role === 'teacher' || m.role === 'admin' ? `<button class="btn sm${S.D.teaching.some(t => t.teacher_id === m.id) ? '' : ' acc'}" data-tt="${esc(m.id)}">ตารางสอน (${S.D.teaching.filter(t => t.teacher_id === m.id).length})</button>` : ''}${m.id !== S.me.id && m.role !== 'student' && !S.D.members.some(x => x.alias_of === m.id) ? `<button class="btn sm" data-al="${esc(m.id)}" title="ครูคนนี้ใช้ LINE อีกบัญชี">บัญชีสำรอง</button>` : ''}<button class="btn sm pri" data-save>บันทึก</button></span></td></tr>`;
   const head = '<table class="mbl"><thead><tr><th>ชื่อ</th><th>LINE</th><th>บทบาท</th><th>รหัสนักเรียน</th><th></th></tr></thead><tbody>';
   const allSt = S.D.students || [], clsOf = m => { const st = allSt.find(x => String(x.id) === String(m.student_id)); return st ? st.class_id : ''; };
   const pend = ms.filter(m => m.role === 'pending'), tea = ms.filter(m => m.role === 'teacher' || m.role === 'admin'),
@@ -1293,6 +1314,7 @@ function vMem() {
   $('#memCls').onchange = e => { S.memCls = e.target.value; vMem(); };
   $$('[data-tt]').forEach(b => b.onclick = () => teachingEditor(b.dataset.tt));
   $$('[data-en]').forEach(b => b.onclick = () => nameEditor(S.D.members.find(x => x.id === b.dataset.en)));
+  $$('[data-al]').forEach(b => b.onclick = () => aliasEditor(S.D.members.find(x => x.id === b.dataset.al)));
   $$('[data-save]').forEach(b => b.onclick = () => {
     const tr = b.closest('tr');
     const before = (S.D.members.find(x => x.id === tr.dataset.m) || {}).role;
@@ -1371,6 +1393,17 @@ function endDone(r) {
 }
 
 /* ---------- ตารางสอน (ห้อง + วิชา) ---------- */
+/* บัญชีสำรอง: ครูคนเดิมใช้ LINE 2 บัญชี */
+function aliasEditor(m) {
+  const mains = S.D.members.filter(x => (x.role === 'teacher' || x.role === 'admin') && x.id !== m.id && !x.alias_of);
+  modal(`<h2>บัญชีสำรอง</h2><p class="muted small">ใช้เมื่อครูคนเดียวกันเข้าระบบด้วย LINE อีกบัญชี บัญชีนี้ (LINE: <b>${esc(m.display_name)}</b>) จะใช้ชื่อ สิทธิ์ และตารางสอนของบัญชีหลักทุกอย่าง ระบบและบอทนับเป็นคนเดียว ตารางสอนเดิมของบัญชีนี้จะถูกลบ งานที่สร้างไว้จะย้ายไปเป็นของบัญชีหลัก</p>
+    <label class="f" for="alM">เป็นบัญชีสำรองของ</label><select id="alM"><option value="">— ไม่ใช่บัญชีสำรอง —</option>${mains.map(x => `<option value="${esc(x.id)}" ${m.alias_of === x.id ? 'selected' : ''}>${esc(teaName(x))} · ${esc(x.full_name || '')} (LINE: ${esc(x.display_name)})</option>`).join('')}</select>
+    <div class="bar" style="margin-top:14px"><button class="btn" data-close>ยกเลิก</button><button class="btn pri" id="alOk">บันทึก</button></div>`);
+  $('#alOk').onclick = e => run(e.currentTarget, async () => {
+    await api('setAlias', { id: m.id, main_id: $('#alM').value });
+    await reload(); closeModal(); toast($('#alM') && $('#alM').value ? 'ผูกเป็นบัญชีสำรองแล้ว' : 'บันทึกแล้ว'); vMem();
+  }, 'กำลังบันทึก…');
+}
 function teachingEditor(tid, justApproved) {
   const who = (justApproved ? '✅ อนุมัติแล้ว · ' : '') + (tid === S.me.id ? 'ห้องที่ฉันสอน' : 'ตารางสอนของ ' + ((S.D.members.find(m => m.id === tid) || {}).full_name || ''));
   let pairs = S.D.teaching.filter(t => t.teacher_id === tid).map(t => ({ class_id: t.class_id, subject_id: t.subject_id }));
