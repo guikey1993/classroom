@@ -146,7 +146,15 @@ function followSubject(st) {
   st.subject_id = (same || f.main[0]).id;
 }
 function opts(list, sel, empty) { return (empty ? `<option value="">${esc(empty)}</option>` : '') + list.map(x => `<option value="${esc(x.id)}" ${String(x.id) === String(sel) ? 'selected' : ''}>${esc(x.name)}</option>`).join(''); }
-function safeUrl(u) { u = String(u || ''); return /^https:\/\//i.test(u) || /^data:image\//i.test(u) ? u : ''; }
+function safeUrl(u) { u = String(u || ''); return /^https:\/\//i.test(u) || /^data:(image|audio)\//i.test(u) ? u : ''; }
+const isAudio = f => /^audio\//.test(f.mime || '') || /\.(m4a|mp3|wav|aac|ogg|oga|opus|webm|amr|3gp)$/i.test(f.name || '');
+/* เล่นเสียงในหน้า: ไฟล์บน Drive ใช้ตัวเล่นของ Drive, เดโมใช้ data URL */
+function audioHtml(f) {
+  const u = safeUrl(f.url);
+  const player = /^data:audio\//.test(u) ? `<audio controls preload="none" src="${esc(u)}"></audio>`
+    : f.id ? `<iframe src="https://drive.google.com/file/d/${encodeURIComponent(f.id)}/preview" title="${esc(f.name)}" loading="lazy" allow="autoplay"></iframe>` : '';
+  return `<div class="aud"><div class="aud-h">🎧 ${esc(f.name)}${u ? ` <a class="small" href="${esc(u)}" target="_blank" rel="noopener">เปิด</a>` : ''}</div>${player}</div>`;
+}
 function fileThumb(f) {
   if (!/^image\//.test(f.mime || '')) return '';
   if (/^data:image\//.test(f.url || '')) return f.url;
@@ -154,8 +162,8 @@ function fileThumb(f) {
 }
 function filesHtml(files, big) {
   files = files || []; if (!files.length) return '';
-  const imgs = files.filter(fileThumb), rest = files.filter(f => !fileThumb(f));
-  return (imgs.length ? `<div class="${big ? 'viewer' : 'thumbs'}">${imgs.map(f => `<a href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener"><img src="${esc(fileThumb(f))}" alt="${esc(f.name)}" loading="lazy"></a>`).join('')}</div>` : '') +
+  const imgs = files.filter(fileThumb), auds = files.filter(f => !fileThumb(f) && isAudio(f)), rest = files.filter(f => !fileThumb(f) && !isAudio(f));
+  return (auds.length ? `<div class="auds">${auds.map(audioHtml).join('')}</div>` : '') + (imgs.length ? `<div class="${big ? 'viewer' : 'thumbs'}">${imgs.map(f => `<a href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener"><img src="${esc(fileThumb(f))}" alt="${esc(f.name)}" loading="lazy"></a>`).join('')}</div>` : '') +
     (rest.length ? `<div class="files" style="margin-top:8px">${rest.map(f => `<a class="f" href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener">📄 ${esc(f.name)}</a>`).join('')}</div>` : '');
 }
 function linksHtml(links) { return (links || []).map(u => safeUrl(u) || /^http:\/\//.test(u) ? `<div><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a></div>` : '').join(''); }
@@ -950,22 +958,70 @@ function gradePane(a, r) {
   <label class="f" for="gCom" style="margin-top:10px">ข้อความจากครู</label><textarea id="gCom" placeholder="เช่น ดีมาก แก้ข้อ 3 อีกนิด">${esc(sub ? sub.comment : '')}</textarea>
   <div class="bar" style="margin-top:12px"><span class="muted small">${truthy(r.t.results_published) ? 'ห้องนี้ประกาศผลแล้ว นักเรียนเห็นทันที' : 'นักเรียนจะเห็นคะแนนเมื่อประกาศผล'}</span><button class="btn pri">บันทึกและคนถัดไป</button></div></form>`;
 }
+/* ---------- อัดเสียงในหน้าส่งงาน ---------- */
+function canRecord() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); }
+function recMime() {
+  const c = ['audio/mp4', 'audio/aac', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+  for (const m of c) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch (e) {} }
+  return '';
+}
+function recorder(btn, timeEl, listEl) {
+  if (!btn) return null;
+  const MAX = 10 * 60; // 10 นาที
+  let mr = null, stream = null, chunks = [], t0 = 0, tick = null, n = 0;
+  const out = [];
+  const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+  const draw = () => {
+    listEl.innerHTML = out.map((r, i) => `<div class="recitem"><audio controls src="${r.url}"></audio><span class="muted small">${esc(r.file.name)} · ${fmt(r.sec)}</span><button type="button" class="btn sm" data-rr="${i}" aria-label="ลบเสียงนี้">×</button></div>`).join('');
+  };
+  listEl.onclick = e => { const b = e.target.closest('[data-rr]'); if (b) { const r = out.splice(+b.dataset.rr, 1)[0]; if (r) URL.revokeObjectURL(r.url); draw(); } };
+  const stop = () => { if (mr && mr.state !== 'inactive') mr.stop(); };
+  btn.onclick = async () => {
+    if (mr && mr.state === 'recording') return stop();
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (e) { toast('เปิดไมค์ไม่ได้ อนุญาตให้ใช้ไมโครโฟนก่อน หรืออัดด้วยแอปบันทึกเสียงแล้วแนบไฟล์แทน'); return; }
+    const mime = recMime();
+    try { mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); }
+    catch (e) { stream.getTracks().forEach(t => t.stop()); toast('เครื่องนี้อัดเสียงในหน้าเว็บไม่ได้ ใช้แอปบันทึกเสียงแล้วแนบไฟล์แทน'); return; }
+    chunks = [];
+    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    mr.onstop = () => {
+      clearInterval(tick); stream.getTracks().forEach(t => t.stop());
+      const type = (mr.mimeType || mime || 'audio/webm').split(';')[0], ext = /mp4|aac/.test(type) ? 'm4a' : /ogg/.test(type) ? 'ogg' : 'webm';
+      const blob = new Blob(chunks, { type }), sec = (Date.now() - t0) / 1000;
+      btn.textContent = '🎙️ อัดเสียง'; btn.classList.remove('recording'); timeEl.textContent = '';
+      if (!blob.size) return toast('ไม่ได้เสียง ลองอีกครั้ง');
+      n++;
+      const file = new File([blob], `เสียง-${n}.${ext}`, { type });
+      out.push({ file, url: URL.createObjectURL(blob), sec }); draw();
+      toast('อัดเสียงแล้ว ฟังก่อนส่งได้');
+    };
+    mr.start(1000); t0 = Date.now();
+    btn.textContent = '⏹ หยุด'; btn.classList.add('recording');
+    tick = setInterval(() => { const s = (Date.now() - t0) / 1000; timeEl.textContent = '● กำลังอัด ' + fmt(s); if (s >= MAX) stop(); }, 500);
+  };
+  return { files: () => out.map(r => r.file), recording: () => !!(mr && mr.state === 'recording') };
+}
 function submitDialog(a, st, sub, asTeacher, asFriend) {
   let keep = sub ? (sub.files || []).slice() : [];
   const inModal = asTeacher || asFriend;
   const html = `<h2>${inModal ? 'ส่งงานแทน ' + esc(st.full_name) : 'ส่งงาน'}</h2>${asFriend ? `<p class="warnbox small">ส่งงาน "${esc(a.title)}" ในชื่อของเพื่อน ครูจะเห็นว่าคุณเป็นคนส่งแทน</p>` : ''}
   <form id="sF"><label class="f" for="sT">ข้อความ / คำตอบ</label><textarea id="sT">${esc(sub ? sub.text : '')}</textarea>
   <label class="f" for="sL" style="margin-top:10px">ลิงก์ผลงาน (บรรทัดละ 1 ลิงก์)</label><textarea id="sL" style="min-height:56px" placeholder="https://">${esc(sub ? (sub.links || []).join('\n') : '')}</textarea>
-  <label class="f" style="margin-top:10px">รูปภาพ / ไฟล์ (รูปจะถูกย่อให้อัตโนมัติ)</label><div id="sKeep" class="files"></div>
-  <input type="file" id="sFi" multiple accept="image/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt" style="margin-top:6px">
+  <label class="f" style="margin-top:10px">รูปภาพ / ไฟล์ / เสียง (รูปจะถูกย่อให้อัตโนมัติ · ไฟล์ละไม่เกิน 10MB)</label><div id="sKeep" class="files"></div>
+  <input type="file" id="sFi" multiple accept="image/*,audio/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt" style="margin-top:6px">
+  ${canRecord() ? '<div class="rec"><button type="button" class="btn" id="recBtn">🎙️ อัดเสียง</button><span id="recT" class="muted small"></span></div><div id="recList"></div>' : ''}
   <div class="bar" style="margin-top:14px">${inModal ? '<button type="button" class="btn" data-close>ยกเลิก</button>' : '<span></span>'}<button class="btn pri" id="sGo">${asFriend ? 'ส่งแทนเพื่อน' : 'ส่งงาน'}</button></div></form>`;
   if (inModal) modal(html); else $('#sBox').innerHTML = html;
   const drawKeep = () => { $('#sKeep').innerHTML = keep.map((f, i) => `<span class="f" style="border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:14px">${esc(f.name)} <button type="button" class="btn sm" data-rm="${i}" aria-label="เอาออก">×</button></span>`).join(''); };
   drawKeep(); $('#sKeep').onclick = e => { const b = e.target.closest('[data-rm]'); if (b) { keep.splice(+b.dataset.rm, 1); drawKeep(); } };
+  const rec = recorder($('#recBtn'), $('#recT'), $('#recList'));
   $('#sF').onsubmit = e => {
     e.preventDefault();
+    if (rec && rec.recording()) return toast('กด "หยุด" การอัดเสียงก่อนส่ง');
     run($('#sGo'), async () => {
       const files = await packAll($('#sFi'), (i, n, nm) => busy(`กำลังเตรียมไฟล์ ${i}/${n}`, nm));
+      if (rec) for (const f of rec.files()) files.push(await packFile(f));
       busy(inModal ? 'กำลังส่งงานแทน…' : 'กำลังส่งงาน…', files.length ? `อัปโหลด ${files.length} ไฟล์ อย่าปิดหน้านี้จนกว่าจะเสร็จ` : 'อย่าปิดหน้านี้จนกว่าจะเสร็จ');
       const p = { assignment_id: a.id, student_id: st.id, text: $('#sT').value, links: $('#sL').value.split(/\s*\n\s*/).filter(Boolean), keep_files: keep, files };
       const r = await api(asTeacher ? 'submitFor' : asFriend ? 'submitForFriend' : 'submit', p);
